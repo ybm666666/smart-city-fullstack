@@ -14,7 +14,8 @@ export default defineConfig({
   // Day12：GitHub Pages 部署在 https://<user>.github.io/<repo>/ 子路径下，
   // 资源必须走相对仓库名的 base，否则 JS/CSS 会 404。
   // 在 GitHub Actions 中自动使用仓库子路径，本地开发/其他平台仍用根路径。
-  base: process.env.GITHUB_ACTIONS ? '/smart-city-dashboard/' : '/',
+  // 仓库为 smart-city-fullstack，base 必须与之完全一致。
+  base: process.env.GITHUB_ACTIONS ? '/smart-city-fullstack/' : '/',
   server: {
     port: 5173,
     open: true,

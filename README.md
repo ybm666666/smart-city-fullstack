@@ -1,0 +1,293 @@
+# 智慧大屏全栈（smart-city-fullstack）
+
+> AI 数据可视化大屏的**前后端一体化**项目：Vue 3 大屏前端 + Node.js 自建后端，图表数据不再写死 Mock，全部由 SQLite 真实驱动。
+
+<p>
+  <img alt="Vue" src="https://img.shields.io/badge/Vue-3.5-42b883">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.6-3178c6">
+  <img alt="Vite" src="https://img.shields.io/badge/Vite-5.4-646cff">
+  <img alt="ECharts" src="https://img.shields.io/badge/ECharts-5.5-aa344d">
+  <img alt="Node" src="https://img.shields.io/badge/Node-%E2%89%A518-339933">
+  <img alt="Express" src="https://img.shields.io/badge/Express-5.x-000000">
+  <img alt="SQLite" src="https://img.shields.io/badge/SQLite-better--sqlite3-003b57">
+</p>
+
+---
+
+## 这个项目是什么
+
+一个完整的全栈数据可视化系统，包含**大屏展示 + 接口服务 + 数据持久化 + 鉴权**四层。
+
+前端源自个人大屏作品（ECharts 配置驱动 + 组件化 + 分包优化），后端是后来补上的 Node.js 服务，把原本写死在前端的 Mock 数据换成真实接口 + SQLite 存储。
+
+**核心闭环**：
+
+```
+修改数据库/调接口 → 前端图表实时变化
+```
+
+不是前端假数据，是真的走网络请求落库回来的。
+
+---
+
+## 技术栈
+
+### 前端 `web/`
+
+| 分类 | 技术 |
+|---|---|
+| 框架 | Vue 3.5（`<script setup>` 组合式 API） |
+| 语言 | TypeScript 5.6（`vue-tsc` 严格类型检查） |
+| 构建 | Vite 5.4 + 按更新频率分档的 `manualChunks` 策略 |
+| 图表 | ECharts 5.5（按需引入，非全量打包） |
+| 状态 | Pinia 2.2 |
+| 路由 | Vue Router 4.4（hash 模式，兼容静态部署） |
+| 请求 | Axios 封装（拦截器统一鉴权 / 解包 / 异常映射） |
+| 规范 | ESLint 9 + Prettier + Vitest |
+
+### 后端 `server/`
+
+| 分类 | 技术 |
+|---|---|
+| 运行时 | Node.js ≥ 18 |
+| 框架 | Express 5 |
+| 数据库 | SQLite（better-sqlite3，同步 API + WAL 模式） |
+| 鉴权 | JWT（`jsonwebtoken`）+ bcrypt 密码哈希 |
+| 配置 | dotenv |
+| 跨域 | cors |
+
+---
+
+## 目录结构
+
+```
+smart-city-fullstack/
+├── package.json              # 根工作区：一条命令同时起前后端
+├── 一键启动.bat              # Windows 双击即跑（自动装依赖 + 起服务）
+├── API.md                    # 完整接口文档（15 个接口）
+├── README.md
+├── .github/workflows/        # CI：lint + 单测 + 构建 + 部署 Pages
+│
+├── server/                   # 后端
+│   ├── index.js              # Express 入口 + 全部路由
+│   ├── db.js                 # SQLite 连接 / 建表 / seed / 预编译语句
+│   ├── auth.js               # bcrypt + JWT 签发 + 鉴权中间件
+│   ├── geojson/
+│   │   └── chongqing.json    # 重庆 38 区县 GeoJSON（162 KB）
+│   ├── data.db               # 首次启动自动生成
+│   └── .env                  # 端口 / JWT 密钥
+│
+└── web/                      # 前端
+    ├── src/
+    │   ├── api/              # http 封装 + dashboard + llm + stream
+    │   ├── components/       # BaseChart / MapChart / ChartPanel ...
+    │   ├── views/            # DashboardView / MapView / ChartGalleryView / AiChatView
+    │   ├── hooks/            # useEcharts / useMap
+    │   ├── config/           # charts 配置 + mapData
+    │   ├── mock/             # Mock 兜底数据
+    │   └── types/            # 类型契约
+    ├── public/geojson/       # 地图静态兜底
+    ├── vite.config.ts        # proxy / 分包 / base
+    └── .env.local            # 本地联调开关
+```
+
+---
+
+## 快速开始
+
+### 1. 安装依赖（一次装完前后端）
+
+```powershell
+cd D:\projects\smart-city-fullstack
+npm install
+```
+
+根目录用了 **npm workspaces**，`server` 和 `web` 的依赖会一起装好。
+
+### 2. 配置环境变量
+
+**后端** `server/.env`（已内置默认值，可直接跑）：
+
+```ini
+PORT=3000
+JWT_SECRET=my-app-secret-change-me-in-production
+JWT_EXPIRES=2h
+```
+
+**前端** `web/.env.local`（已内置，关闭 Mock）：
+
+```ini
+VITE_API_BASE_URL=/api
+VITE_USE_MOCK=false
+VITE_MOCK_SCENARIO=normal
+VITE_USE_MOCK_LLM=true
+```
+
+### 3. 一键启动
+
+```powershell
+npm run dev
+```
+
+会同时拉起两个服务（带彩色前缀区分日志）：
+
+```
+[server] ✅ Server running: http://localhost:3000
+[web]    ➜  Local: http://localhost:5173/
+```
+
+> Windows 用户也可以直接双击根目录的 **`一键启动.bat`**，会自动检查依赖并启动。
+
+### 4. 打开页面
+
+| 页面 | 地址 |
+|---|---|
+| 数据大屏 | http://localhost:5173/ |
+| 图表图库 | http://localhost:5173/#/gallery |
+| 地图联动 | http://localhost:5173/#/map |
+| AI 出图 | http://localhost:5173/#/ai |
+| 后端接口导航 | http://localhost:3000/ |
+
+**默认账号**：`admin` / `123456`
+
+### 单独启动
+
+```powershell
+npm run dev:server   # 只起后端
+npm run dev:web      # 只起前端
+```
+
+---
+
+## 接口一览
+
+完整文档见 [`API.md`](./API.md)，共 **15 个接口**。
+
+| 分组 | 接口 | 鉴权 |
+|---|---|---|
+| 基础 | `GET /api/health` | 否 |
+| 鉴权 | `POST /api/login`、`GET /api/me` | 部分 |
+| CRUD | `GET/POST/PUT/DELETE /api/items` | 写操作需要 |
+| 大屏 | `GET/PUT /api/dashboard/overview` | 写操作需要 |
+| 实时 | `GET /api/dashboard/realtime`、`/history` | 否 |
+| 地图 | `GET /api/dashboard/map/geojson` | 否 |
+| 地图 | `GET /api/dashboard/map/districts` | 否 |
+| 地图 | `PUT /api/dashboard/map/districts/:name` | 是 |
+
+统一响应格式：
+
+```json
+{ "code": 0, "msg": "success", "data": { ... } }
+```
+
+**唯一例外**：GeoJSON 接口直接返回原生 `FeatureCollection`，因为 `echarts.registerMap` 只认原始格式。
+
+---
+
+## 关键设计
+
+### 1. 前后端契约对齐，前端零改造
+
+前端原本就有 `VITE_USE_MOCK` 开关和 `/api` proxy 预留，后端只需按 `{code, msg, data}` 格式返回，改一个 `.env.local` 就完成切换。
+
+### 2. 双数据源兜底
+
+| 场景 | 数据来源 |
+|---|---|
+| 本地联调（有后端） | 接口 |
+| GitHub Pages 线上（无后端） | `public/geojson` 静态文件 + 内置 Mock 数组 |
+
+线上永远不会白屏 —— 这是刻意的工程取舍，不是巧合。
+
+### 3. 大文件治理
+
+GeoJSON 162 KB，做了三层处理：
+
+- **后端**：读一次进内存缓存（`geoCache`），不重复读盘
+- **传输**：`Cache-Control: public, max-age=3600`
+- **前端**：`sessionStorage` 缓存 + `echarts.registerMap` 幂等注册（并发安全）
+
+### 4. 数据库细节
+
+- 表名避开关键字：综合指数列名用 `index_val`，接口层映射回 `index`
+- 全部 SQL 走**预编译语句**（`?` 占位符），防注入 + 复用提升性能
+- 大屏配置用「先删后插」保证只有一份最新
+- 区县数据用 `INSERT ... ON CONFLICT DO UPDATE`（upsert）
+
+### 5. 安全
+
+- 密码 bcrypt 哈希，不存明文
+- JWT 2 小时过期，写操作强制校验
+- GeoJSON 文件名做字符白名单（`[A-Za-z0-9_-]`），防路径穿越
+
+---
+
+## 验证「数据真的来自后端」
+
+```powershell
+# 1. 登录取 token
+$login = Invoke-RestMethod -Method Post -Uri "http://localhost:3000/api/login" `
+  -ContentType "application/json" -Body '{"username":"admin","password":"123456"}'
+$token = $login.data.token
+
+# 2. 把渝中区 GDP 改成 9999
+$name = [System.Uri]::EscapeDataString("渝中区")
+Invoke-RestMethod -Method Put -Uri "http://localhost:3000/api/dashboard/map/districts/$name" `
+  -Headers @{ Authorization = "Bearer $token" } -ContentType "application/json" `
+  -Body '{"gdp":9999,"index":100}'
+
+# 3. 刷新 http://localhost:5173/#/map
+#    → 图例上限从 220 变成 9999，右侧详情 GDP 显示 9999
+```
+
+改回来把 `gdp` 换回 `121`、`index` 换回 `92` 即可。
+
+---
+
+## 常用命令
+
+| 命令 | 作用 |
+|---|---|
+| `npm run dev` | 同时起前后端 |
+| `npm run dev:server` | 只起后端（3000） |
+| `npm run dev:web` | 只起前端（5173） |
+| `npm run build` | 前端类型检查 + 打包 |
+| `npm run typecheck` | `vue-tsc --noEmit` 纯类型检查 |
+| `npm run test` | Vitest 单元测试 |
+| `npm run lint` | ESLint 检查 |
+
+---
+
+## 部署说明
+
+- **前端**：GitHub Pages / Vercel 静态部署，无后端时自动走 Mock
+- **后端**：需常驻 Node 环境，可部署到任意支持 Node 的平台
+- 注意：HTTPS 页面无法直连 `http://localhost:3000`（Mixed Content），线上要用真实后端域名
+
+### CI 流水线
+
+`.github/workflows/deploy.yml`（位于**仓库根**，不是子目录）：
+
+```
+push master → install → lint + 单测 → build → 部署 GitHub Pages
+```
+
+因为用了 npm workspaces，`npm ci` 在根执行，各命令带 `--workspace web`，产物路径为 `web/dist`。
+
+> 若仓库名不叫 `smart-city-dashboard`，需要同步修改 `web/vite.config.ts` 里的 `base`：
+> `process.env.GITHUB_ACTIONS ? '/<你的仓库名>/' : '/'`
+
+---
+
+## 后续规划
+
+- [ ] 区县指标接入定时任务，替代手工 PUT
+- [ ] 后端接口加请求日志与限流
+- [ ] Tauri 打包成桌面 exe
+- [ ] 微信小程序端复用同一套接口
+
+---
+
+## License
+
+MIT

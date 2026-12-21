@@ -33,7 +33,7 @@ export default defineConfig({
     //  - 体积大且几乎不变（zrender / echarts）→ 单独成块，长期缓存不吃 hash 变更；
     //  - 框架运行时（vue）与周边库（vue-router / pinia）升级节奏不同 → 各成一块；
     //  - 请求基础设施（axios）几乎不随业务改 → 单独一块；
-    //  - 其余第三方 → vendor 兜底。
+    //  - 其余第三方交给 Vite 默认分包。
     // 这样任意一次业务提交只会击穿业务 chunk，不会把整个 vendor 的 hash 一起刷新。
     rollupOptions: {
       output: {
@@ -46,7 +46,7 @@ export default defineConfig({
           if (id.includes('vue-router') || id.includes('pinia')) return 'vue-libs'
           if (id.includes('@vue/') || id.includes('/vue/')) return 'vue'
           if (id.includes('axios')) return 'http'
-          return 'vendor'
+          // 其余第三方交给 Vite 默认分包，避免生成空 vendor chunk
         }
       }
     },

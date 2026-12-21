@@ -64,7 +64,7 @@
 smart-city-fullstack/
 ├── package.json              # 根工作区：一条命令同时起前后端
 ├── 一键启动.bat              # Windows 双击即跑（自动装依赖 + 起服务）
-├── API.md                    # 完整接口文档（15 个接口）
+├── API.md                    # 完整接口文档（14 个接口）
 ├── README.md
 ├── .github/workflows/        # CI：lint + 单测 + 构建 + 部署 Pages
 │
@@ -161,7 +161,7 @@ npm run dev:web      # 只起前端
 
 ## 接口一览
 
-完整文档见 [`API.md`](./API.md)，共 **15 个接口**。
+完整文档见 [`API.md`](./API.md)，共 **14 个接口**。
 
 | 分组 | 接口 | 鉴权 |
 |---|---|---|
@@ -219,6 +219,8 @@ GeoJSON 162 KB，做了三层处理：
 - 密码 bcrypt 哈希，不存明文
 - JWT 2 小时过期，写操作强制校验
 - GeoJSON 文件名做字符白名单（`[A-Za-z0-9_-]`），防路径穿越
+- CORS 默认仅放行本机 `localhost` / `127.0.0.1` 端口；生产用 `CORS_ORIGIN`（逗号分隔）配置精确白名单
+- 管理员初始密码支持 `ADMIN_PASSWORD` 环境变量覆盖；生产务必修改默认 `admin/123456` 与 `JWT_SECRET`
 
 ---
 

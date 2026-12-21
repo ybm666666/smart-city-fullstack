@@ -3,7 +3,7 @@ const express = require('express');
 const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
-const { stmts } = require('./db');
+const { db, stmts } = require('./db');
 const { seedAdmin, login, authRequired } = require('./auth');
 
 const app = express();
@@ -11,7 +11,22 @@ const port = Number(process.env.PORT) || 3000;
 
 seedAdmin();
 
-app.use(cors());
+// 跨域：开发环境默认放行本机任意端口；生产用 CORS_ORIGIN（逗号分隔）精确配置
+const corsOrigins = (process.env.CORS_ORIGIN || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+app.use(
+  cors({
+    origin(origin, callback) {
+      // 同源请求、curl、服务端到服务端调用不带 Origin，直接放行
+      if (!origin) return callback(null, true);
+      if (corsOrigins.length > 0) return callback(null, corsOrigins.includes(origin));
+      if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return callback(null, true);
+      return callback(null, false);
+    },
+  })
+);
 app.use(express.json());
 
 // 统一响应格式
@@ -81,7 +96,9 @@ app.get('/api/items', (req, res) => {
 
     let list, total;
     if (keyword) {
-      const like = `%${keyword}%`;
+      // 转义 LIKE 通配符 % _ 与转义符 \，避免用户输入被当作模式匹配
+      const escaped = keyword.replace(/[\\%_]/g, '\\$&');
+      const like = `%${escaped}%`;
       list = stmts.listByKeyword.all(like, pageSize, offset);
       total = stmts.countByKeyword.get(like).n;
     } else {
@@ -162,8 +179,12 @@ app.put('/api/dashboard/overview', authRequired, (req, res) => {
     const payload = req.body;
     if (!payload || typeof payload !== 'object') return fail(res, '数据格式错误');
 
-    stmts.dashReplace.run();
-    stmts.dashInsert.run(JSON.stringify(payload), now());
+    // 先删后插必须在同一事务里，避免插入失败导致大屏配置被清空
+    const replaceOverview = db.transaction(() => {
+      stmts.dashReplace.run();
+      stmts.dashInsert.run(JSON.stringify(payload), now());
+    });
+    replaceOverview();
     ok(res, { updated: true });
   } catch (e) {
     next500(res, e);
@@ -182,6 +203,7 @@ app.get('/api/dashboard/realtime', (req, res) => {
     const value = Math.round((base + Math.random() * 10) * 10) / 10;
 
     stmts.rtInsert.run(time, value, now());
+    stmts.rtCleanup.run(); // 仅保留最近 200 个实时点，防止表无限增长
     ok(res, { time, value });
   } catch (e) {
     next500(res, e);

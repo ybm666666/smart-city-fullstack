@@ -144,10 +144,10 @@ const stmts = {
   `),
   listByKeyword: db.prepare(`
     SELECT id, title, content, status, create_time, update_time
-    FROM items WHERE title LIKE ? ORDER BY id DESC LIMIT ? OFFSET ?
+    FROM items WHERE title LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT ? OFFSET ?
   `),
   countAll: db.prepare('SELECT COUNT(*) AS n FROM items'),
-  countByKeyword: db.prepare('SELECT COUNT(*) AS n FROM items WHERE title LIKE ?'),
+  countByKeyword: db.prepare(`SELECT COUNT(*) AS n FROM items WHERE title LIKE ? ESCAPE '\\'`),
   findById: db.prepare('SELECT * FROM items WHERE id = ?'),
   insert: db.prepare(`
     INSERT INTO items (title, content, status, create_time, update_time)
@@ -165,6 +165,11 @@ const stmts = {
   dashInsert: db.prepare('INSERT INTO dashboard (payload, update_time) VALUES (?, ?)'),
   rtInsert: db.prepare('INSERT INTO realtime_log (time, value, create_time) VALUES (?, ?, ?)'),
   rtLatest: db.prepare('SELECT time, value FROM realtime_log ORDER BY id DESC LIMIT ?'),
+  // 实时点只保留最近 200 条，防止表无限增长（每次写入后调用）
+  rtCleanup: db.prepare(`
+    DELETE FROM realtime_log
+    WHERE id NOT IN (SELECT id FROM realtime_log ORDER BY id DESC LIMIT 200)
+  `),
 
   // 区县指标（地图）
   districtList: db.prepare(`

@@ -1,8 +1,9 @@
 const Database = require('better-sqlite3');
 const path = require('path');
 
-// 数据库文件落在项目根目录 data.db
-const db = new Database(path.join(__dirname, 'data.db'));
+// 数据库文件默认落在 server/data.db；测试可通过 DB_FILE 指向临时文件，互不干扰
+const dbFile = process.env.DB_FILE || path.join(__dirname, 'data.db');
+const db = new Database(dbFile);
 
 db.pragma('journal_mode = WAL');
 
@@ -58,6 +59,18 @@ db.exec(`
     industry    TEXT NOT NULL,
     update_time TEXT NOT NULL
   );
+`);
+
+// 索引：让高频查询走索引而不是全表扫描
+// - items.create_time：按时间排序 / 筛选（后续分页、报表类查询常用）
+// - items.status：按状态筛选
+// - realtime_log.create_time：实时历史按时间查询
+// - district.gdp：地图区县列表按 GDP 降序（district.name 已有 UNIQUE 约束，自带唯一索引）
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_items_create_time ON items (create_time);
+  CREATE INDEX IF NOT EXISTS idx_items_status ON items (status);
+  CREATE INDEX IF NOT EXISTS idx_realtime_log_create_time ON realtime_log (create_time);
+  CREATE INDEX IF NOT EXISTS idx_district_gdp ON district (gdp DESC);
 `);
 
 // 首次启动塞一条演示数据

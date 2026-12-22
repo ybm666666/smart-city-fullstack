@@ -18,10 +18,12 @@ export function useMockLlm(): boolean {
 
 // 非流式：普通对话（Day 8–10 的 AI 出图会用它 + Function Calling）
 export function chatCompletion(messages: ChatMessage[]) {
-  return post<{ choices: { message: ChatMessage }[] }>(`${BASE_URL}/chat/completions`, {
-    model: MODEL,
-    messages
-  })
+  return post<{ choices: { message: ChatMessage }[] }>(
+    `${BASE_URL}/chat/completions`,
+    { model: MODEL, messages },
+    // AI 对话的错误由 stores/ai.ts 统一翻译并带「重试」入口，这里不再重复弹 toast
+    { silent: true }
+  )
 }
 
 // ---------- Day8：Function Calling 出图 ----------
@@ -162,12 +164,16 @@ export async function generateChartConfig(
     { role: 'user', content: userText }
   ]
 
-  const res = await post<ChatCompletionResponse>(`${BASE_URL}/chat/completions`, {
-    model: MODEL,
-    messages,
-    tools: [CHART_TOOL],
-    tool_choice: { type: 'function', function: { name: 'render_chart' } }
-  })
+  const res = await post<ChatCompletionResponse>(
+    `${BASE_URL}/chat/completions`,
+    {
+      model: MODEL,
+      messages,
+      tools: [CHART_TOOL],
+      tool_choice: { type: 'function', function: { name: 'render_chart' } }
+    },
+    { silent: true }
+  )
 
   const message = res?.choices?.[0]?.message
   const args = message?.tool_calls?.[0]?.function?.arguments

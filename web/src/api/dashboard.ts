@@ -57,7 +57,12 @@ export async function fetchDistricts(): Promise<DistrictStat[]> {
     await delay(300)
     return clone(districtStats)
   }
-  const res = await get<{ list: DistrictStat[]; total: number }>('/dashboard/map/districts')
+  // silent：地图页接口失败会静默回落内置数据，不需要打断用户的 toast
+  const res = await get<{ list: DistrictStat[]; total: number }>(
+    '/dashboard/map/districts',
+    undefined,
+    { silent: true }
+  )
   return res.list
 }
 

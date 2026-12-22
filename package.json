@@ -14,13 +14,16 @@
     "start": "npm --workspace server run start",
     "build": "npm --workspace web run build",
     "typecheck": "npm --workspace web exec vue-tsc -- --noEmit",
-    "test": "npm --workspace web run test",
-    "lint": "npm --workspace web run lint"
+    "test": "npm --workspace web run test && npm --workspace server run test",
+    "lint": "npm --workspace web run lint",
+    "test:server": "npm --workspace server run test",
+    "test:web": "npm --workspace web run test",
+    "docs:export": "npm --workspace server run docs:export"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   }
 }

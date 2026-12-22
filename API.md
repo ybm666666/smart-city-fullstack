@@ -4,6 +4,10 @@
 > 后端地址：`http://localhost:3000`
 > 前端地址：`http://localhost:5173`（通过 Vite proxy 转发 `/api`）
 > 更新时间：2026-11-24
+>
+> **可交互文档（Swagger UI）**：后端启动后访问 <http://localhost:3000/api-docs>，可在线试调所有接口；
+> 机器可读的 OpenAPI 规范见 `docs/openapi.json`（由 `npm run docs:export` 生成，`server/openapi.js` 为唯一来源）。
+> 本文档为面向阅读的说明版，新增/修改接口请同步更新 `server/openapi.js` 后执行 `npm run docs:export`。
 
 ---
 
@@ -614,8 +618,10 @@ url: import.meta.env.VITE_USE_MOCK === 'false'
 |---|---|---|---|
 | 0 | 200 | 成功 | — |
 | 1 | 200 | 业务失败（参数校验不通过） | 读取 `msg` 提示用户 |
+| 400 | 400 | 参数校验失败（zod）/ 请求体不是合法 JSON / id 非正整数 | 读取 `msg` 修正入参（如 `pageSize 不能超过 100`） |
 | 401 | 401 | 未登录 / token 无效 / 账号密码错误 | 前端清除 token，跳登录 |
 | 404 | 404 | 接口不存在 | 检查请求路径 |
+| 429 | 429 | 触发限流（全站 300 次/分；`/api/login` 20 次/15 分） | 稍后重试，前端已 toast「请求过于频繁」 |
 | 500 | 500 | 服务端异常 / 数据库操作失败 | 查看后端控制台日志 |
 
 ### 常见 401 场景

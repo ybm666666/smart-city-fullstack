@@ -55,6 +55,10 @@
 | 鉴权 | JWT（`jsonwebtoken`）+ bcrypt 密码哈希 |
 | 配置 | dotenv |
 | 跨域 | cors |
+| 校验 | zod（登录 / items / 大屏 / 区县参数统一校验） |
+| 限流 | express-rate-limit（全局 300 次/分，登录 20 次/15 分） |
+| 文档 | swagger-ui-express（`/api-docs` 可交互接口文档） |
+| 测试 | node:test + supertest（33 个接口用例） |
 
 ---
 
@@ -69,9 +73,15 @@ smart-city-fullstack/
 ├── .github/workflows/        # CI：lint + 单测 + 构建 + 部署 Pages
 │
 ├── server/                   # 后端
-│   ├── index.js              # Express 入口 + 全部路由
-│   ├── db.js                 # SQLite 连接 / 建表 / seed / 预编译语句
+│   ├── index.js              # 进程入口（只负责 listen）
+│   ├── app.js                # Express 应用组装 + 全部路由（可被测试直接 require）
+│   ├── db.js                 # SQLite 连接 / 建表 / 索引 / seed / 预编译语句
 │   ├── auth.js               # bcrypt + JWT 签发 + 鉴权中间件
+│   ├── validation.js         # zod 参数校验 schema + validate 中间件
+│   ├── logger.js             # 请求日志中间件（方法 / 路径 / 状态码 / 耗时）
+│   ├── openapi.js            # OpenAPI 3.0 文档（Swagger UI 数据源）
+│   ├── scripts/export-openapi.js  # 导出 docs/openapi.json
+│   ├── test/api.test.js      # 接口测试（node:test + supertest）
 │   ├── geojson/
 │   │   └── chongqing.json    # 重庆 38 区县 GeoJSON（162 KB）
 │   ├── data.db               # 首次启动自动生成
@@ -147,6 +157,7 @@ npm run dev
 | 地图联动 | http://localhost:5173/#/map |
 | AI 出图 | http://localhost:5173/#/ai |
 | 后端接口导航 | http://localhost:3000/ |
+| Swagger 交互文档 | http://localhost:3000/api-docs |
 
 **默认账号**：`admin` / `123456`
 
@@ -161,7 +172,7 @@ npm run dev:web      # 只起前端
 
 ## 接口一览
 
-完整文档见 [`API.md`](./API.md)，共 **14 个接口**。
+完整文档见 [`API.md`](./API.md)（共 **14 个接口**）；想直接点着调，打开 **`http://localhost:3000/api-docs`**（Swagger UI，支持填 token 后 Try it out），静态版见 [`docs/openapi.json`](./docs/openapi.json)。
 
 | 分组 | 接口 | 鉴权 |
 |---|---|---|
@@ -214,7 +225,18 @@ GeoJSON 162 KB，做了三层处理：
 - 大屏配置用「先删后插」保证只有一份最新
 - 区县数据用 `INSERT ... ON CONFLICT DO UPDATE`（upsert）
 
-### 5. 安全
+### 5. 后端健壮性
+
+| 能力 | 做法 |
+|---|---|
+| 参数校验 | `validation.js` 用 **zod** 定义 schema，`validate()` 中间件统一校验登录 / items / 大屏 / 区县入参，失败返回 `400 + 中文提示`，顺便完成 trim、类型转换、默认值 |
+| 限流 | `express-rate-limit`：全局限 300 次/分，`/api/login` 另加 20 次/15 分；测试环境自动跳过 |
+| 请求日志 | `logger.js` 在每个响应结束时打印 `方法 路径 状态码 耗时 体积`，不引第三方日志库 |
+| 索引 | `items.create_time`、`items.status`、`realtime_log.create_time`、`district.gdp`（`district.name` 的 UNIQUE 约束自带索引） |
+| 错误兜底 | JSON 解析失败 → `400 请求体不是合法的 JSON`；未知路由 → `404 统一结构`；其余异常 → `500` 不透栈 |
+| 结构 | `app.js`（组装）与 `index.js`（监听）拆开，测试可直接 `require('../app')` + supertest，无需占端口 |
+
+### 6. 安全
 
 - 密码 bcrypt 哈希，不存明文
 - JWT 2 小时过期，写操作强制校验
@@ -255,8 +277,11 @@ Invoke-RestMethod -Method Put -Uri "http://localhost:3000/api/dashboard/map/dist
 | `npm run dev:web` | 只起前端（5173） |
 | `npm run build` | 前端类型检查 + 打包 |
 | `npm run typecheck` | `vue-tsc --noEmit` 纯类型检查 |
-| `npm run test` | Vitest 单元测试 |
+| `npm run test` | 前端 Vitest 单测 + 后端接口测试（全量） |
+| `npm run test:web` | 只跑前端 Vitest 单测（53 个用例） |
+| `npm run test:server` | 只跑后端接口测试（33 个用例） |
 | `npm run lint` | ESLint 检查 |
+| `npm run docs:export` | 导出 `docs/openapi.json`（可导入 Postman / Apifox） |
 
 ---
 
@@ -271,10 +296,14 @@ Invoke-RestMethod -Method Put -Uri "http://localhost:3000/api/dashboard/map/dist
 `.github/workflows/deploy.yml`（位于**仓库根**，不是子目录）：
 
 ```
-push master → install → lint + 单测 → build → 部署 GitHub Pages
+push master / PR
+   ├─ verify-web    : lint + web 单测 + vue-tsc 类型检查
+   ├─ verify-server : 后端接口测试（node:test + supertest，同时验证 better-sqlite3 在 CI 里能装好）
+   └─ build (needs 上面两个) → 部署 GitHub Pages（仅 push master 时）
 ```
 
-因为用了 npm workspaces，`npm ci` 在根执行，各命令带 `--workspace web`，产物路径为 `web/dist`。
+因为用了 npm workspaces，`npm ci` 在根执行，各命令带 `--workspace`，产物路径为 `web/dist`。
+CI 的 Node 版本固定为 **22**（`better-sqlite3@13` 要求 Node ≥ 22）。
 
 > 若仓库名不叫 `smart-city-dashboard`，需要同步修改 `web/vite.config.ts` 里的 `base`：
 > `process.env.GITHUB_ACTIONS ? '/<你的仓库名>/' : '/'`
@@ -283,8 +312,12 @@ push master → install → lint + 单测 → build → 部署 GitHub Pages
 
 ## 后续规划
 
+- [x] 后端接口加请求日志、限流、zod 参数校验
+- [x] 后端接口测试（node:test + supertest）+ CI server job
+- [x] Swagger UI 交互式接口文档（`/api-docs`）
+- [ ] Playwright E2E（登录 + 地图主流程）
+- [ ] Docker Compose 一键起前后端 + DB
 - [ ] 区县指标接入定时任务，替代手工 PUT
-- [ ] 后端接口加请求日志与限流
 - [ ] Tauri 打包成桌面 exe
 - [ ] 微信小程序端复用同一套接口
 

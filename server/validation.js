@@ -9,12 +9,6 @@ const { z } = require('zod');
  *   路由里不再手写 Number() / String() / 默认值，避免各处口径不一致。
  */
 
-// ---------- 通用 ----------
-
-const itemStatus = z.enum(['doing', 'todo', 'done'], {
-  message: 'status 只能是 doing / todo / done'
-});
-
 // ---------- 登录 ----------
 
 const loginSchema = z.object({
@@ -22,27 +16,7 @@ const loginSchema = z.object({
   password: z.string({ message: '密码不能为空' }).min(1, '密码不能为空').max(100, '密码过长')
 });
 
-// ---------- items ----------
-
-const itemCreateSchema = z.object({
-  title: z.string({ message: 'title 不能为空' }).trim().min(1, 'title 不能为空').max(200, 'title 过长'),
-  content: z.string().max(5000, 'content 过长').default(''),
-  status: itemStatus.default('doing')
-});
-
-const itemUpdateSchema = z.object({
-  title: z.string().trim().min(1, 'title 不能为空').max(200, 'title 过长').optional(),
-  content: z.string().max(5000, 'content 过长').optional(),
-  status: itemStatus.optional()
-});
-
 // ---------- 查询参数（query 一律是字符串，用 coerce 转数字） ----------
-
-const listQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).catch(1),
-  pageSize: z.coerce.number().int().min(1).max(100).catch(10),
-  keyword: z.string().trim().max(100, 'keyword 过长').catch('')
-});
 
 const realtimeHistoryQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).catch(20)
@@ -56,37 +30,6 @@ const geojsonQuerySchema = z.object({
     .transform((s) => s.replace(/[^A-Za-z0-9_-]/g, '') || 'chongqing')
 });
 
-// ---------- 大屏总览 ----------
-
-const chartSeriesSchema = z
-  .object({
-    type: z.string(),
-    xAxis: z.array(z.union([z.string(), z.number()])).optional(),
-    series: z.array(z.number()).optional(),
-    data: z.array(z.object({ name: z.string(), value: z.number() })).optional()
-  })
-  .loose();
-
-const overviewSchema = z
-  .object({
-    gdp: chartSeriesSchema,
-    industry: chartSeriesSchema,
-    region: chartSeriesSchema,
-    population: chartSeriesSchema,
-    traffic: chartSeriesSchema,
-    indicators: z.array(
-      z
-        .object({
-          label: z.string(),
-          value: z.number(),
-          unit: z.string().optional(),
-          decimals: z.number().int().min(0).max(6).optional()
-        })
-        .loose()
-    )
-  })
-  .loose();
-
 // ---------- 区县指标 ----------
 
 const districtUpdateSchema = z
@@ -98,6 +41,24 @@ const districtUpdateSchema = z
       .array(z.coerce.number().finite(), { message: 'industry 必须是数字数组' })
       .length(3, 'industry 必须是长度 3 的数组')
       .optional()
+  })
+  .strict('存在不支持的字段');
+
+// ---------- 大模型代理 ----------
+
+const chatMessageSchema = z
+  .object({
+    role: z.enum(['system', 'user', 'assistant'], { message: 'role 只能是 system / user / assistant' }),
+    content: z.string({ message: 'content 必须是字符串' }).max(8000, '单条消息过长')
+  })
+  .strict('存在不支持的字段');
+
+const chatSchema = z
+  .object({
+    messages: z.array(chatMessageSchema).min(1, 'messages 不能为空').max(30, 'messages 最多 30 条'),
+    // tools 原样透传给上游（OpenAI 兼容的 function calling 结构），这里只限制规模
+    tools: z.array(z.unknown()).max(5, 'tools 最多 5 个').optional(),
+    toolChoice: z.unknown().optional()
   })
   .strict('存在不支持的字段');
 
@@ -129,12 +90,9 @@ module.exports = {
   validate,
   schemas: {
     login: loginSchema,
-    itemCreate: itemCreateSchema,
-    itemUpdate: itemUpdateSchema,
-    listQuery: listQuerySchema,
     realtimeHistoryQuery: realtimeHistoryQuerySchema,
     geojsonQuery: geojsonQuerySchema,
-    overview: overviewSchema,
-    districtUpdate: districtUpdateSchema
+    districtUpdate: districtUpdateSchema,
+    chat: chatSchema
   }
 };

@@ -1,26 +1,57 @@
+import { ref } from 'vue'
 import type { ChartConfig, ChatMessage } from '@/types'
-import { post } from './http'
+import { get, post } from './http'
 import { mockChartFromPrompt, mockRefine } from '@/mock/llm'
 
-const BASE_URL = import.meta.env.VITE_LLM_BASE_URL
-const API_KEY = import.meta.env.VITE_LLM_API_KEY
-const MODEL = import.meta.env.VITE_LLM_MODEL || 'deepseek-chat'
+/**
+ * 大模型调用层
+ *
+ * 重要：这里**不再**读 VITE_LLM_API_KEY。
+ * `VITE_` 前缀的变量会被 Vite 内联进打包产物，任何人按 F12 就能搜出 Key。
+ * Key 现在只存在 server/.env（LLM_API_KEY），浏览器只跟自己后端说话：
+ *   GET  /api/chat/status  → 服务端是否已配置大模型
+ *   POST /api/chat         → 非流式（支持 Function Calling）
+ *   POST /api/chat/stream  → SSE 流式
+ */
 
-/** 是否配置了可用的 API Key（占位符视为未配置） */
-export function hasApiKey(): boolean {
-  return !!API_KEY && !/your-key|xxxx|placeholder|^sk-?$/i.test(API_KEY.trim())
+const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api'
+
+/** 服务端是否已配置大模型（由 /api/chat/status 探测，只拿布尔值） */
+const serverLlmReady = ref(false)
+
+let statusPromise: Promise<void> | null = null
+
+/** 探测服务端大模型状态（结果缓存，只请求一次；失败按「未配置」处理，自动回落 Mock） */
+export function refreshLlmStatus(): Promise<void> {
+  if (!statusPromise) {
+    statusPromise = get<{ available: boolean }>('/chat/status', undefined, { silent: true })
+      .then((res) => {
+        serverLlmReady.value = res.available === true
+      })
+      .catch(() => {
+        serverLlmReady.value = false
+      })
+  }
+  return statusPromise
 }
 
-/** 是否走 Mock 出图：未配置 Key，或显式开启 VITE_USE_MOCK_LLM */
+/** 是否走 Mock 出图：显式开启 VITE_USE_MOCK_LLM，或服务端没配 Key */
 export function useMockLlm(): boolean {
-  return !hasApiKey() || import.meta.env.VITE_USE_MOCK_LLM === 'true'
+  return import.meta.env.VITE_USE_MOCK_LLM === 'true' || !serverLlmReady.value
+}
+
+/** /api/chat 的返回（后端已把上游报文收敛成这两个字段） */
+export interface ChatResult {
+  content: string
+  /** Function Calling 参数（JSON 字符串），模型没调工具时为 null */
+  toolArguments: string | null
 }
 
 // 非流式：普通对话（Day 8–10 的 AI 出图会用它 + Function Calling）
 export function chatCompletion(messages: ChatMessage[]) {
-  return post<{ choices: { message: ChatMessage }[] }>(
-    `${BASE_URL}/chat/completions`,
-    { model: MODEL, messages },
+  return post<ChatResult>(
+    '/chat',
+    { messages },
     // AI 对话的错误由 stores/ai.ts 统一翻译并带「重试」入口，这里不再重复弹 toast
     { silent: true }
   )
@@ -104,15 +135,6 @@ const SYSTEM_PROMPT = `你是数据可视化助手。请根据用户的需求，
   请沿用原有数据结构，只改动用户要求的部分；
 - 若用户未提供具体数据，可构造一组合理的示例数据。`
 
-interface ChatCompletionResponse {
-  choices?: {
-    message?: {
-      content?: string
-      tool_calls?: { function?: { name?: string; arguments?: string } }[]
-    }
-  }[]
-}
-
 /** Day9：出图/微调的上下文 */
 export interface ChartGenContext {
   /** 之前的多轮对话（不含本轮用户输入） */
@@ -141,6 +163,9 @@ export async function generateChartConfig(
   userText: string,
   ctx: ChartGenContext = {}
 ): Promise<unknown> {
+  // 先用一次 /api/chat/status 确认服务端有没有配 Key（结果会缓存）
+  await refreshLlmStatus()
+
   if (useMockLlm()) {
     await delay(600)
     if (ctx.current && isRefineIntent(userText)) {
@@ -164,21 +189,18 @@ export async function generateChartConfig(
     { role: 'user', content: userText }
   ]
 
-  const res = await post<ChatCompletionResponse>(
-    `${BASE_URL}/chat/completions`,
+  const res = await post<ChatResult>(
+    '/chat',
     {
-      model: MODEL,
       messages,
       tools: [CHART_TOOL],
-      tool_choice: { type: 'function', function: { name: 'render_chart' } }
+      toolChoice: { type: 'function', function: { name: 'render_chart' } }
     },
     { silent: true }
   )
 
-  const message = res?.choices?.[0]?.message
-  const args = message?.tool_calls?.[0]?.function?.arguments
   // 优先取工具调用参数；部分模型可能直接返回 JSON 文本，作为兜底
-  return args ?? message?.content ?? null
+  return res?.toolArguments ?? res?.content ?? null
 }
 
 /**
@@ -191,17 +213,20 @@ export async function chatStream(
   onDelta: (text: string) => void,
   signal?: AbortSignal
 ) {
-  const res = await fetch(`${BASE_URL}/chat/completions`, {
+  // 走自己后端的 SSE 代理：浏览器不带任何凭证，Key 在服务端
+  const res = await fetch(`${API_BASE}/chat/stream`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${API_KEY}`
-    },
-    body: JSON.stringify({ model: MODEL, messages, stream: true }),
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages }),
     signal
   })
 
-  const reader = res.body!.getReader()
+  if (!res.ok || !res.body) {
+    const msg = res.status === 503 ? '服务端未配置大模型（缺少 LLM_API_KEY）' : `模型服务异常（${res.status}）`
+    throw new Error(msg)
+  }
+
+  const reader = res.body.getReader()
   const decoder = new TextDecoder('utf-8')
   let buffer = ''
 

@@ -29,15 +29,19 @@ npm run preview
 
 ## 环境变量
 
-复制 `.env.example` 为 `.env.local`，并填入你的大模型 API Key：
+复制 `.env.example` 为 `.env.local`：
 
-```
-VITE_LLM_BASE_URL=https://api.deepseek.com/v1
-VITE_LLM_API_KEY=sk-xxx
-VITE_LLM_MODEL=deepseek-chat
+```ini
+VITE_API_BASE_URL=/api
+VITE_USE_MOCK=false
+VITE_MOCK_SCENARIO=normal
+# VITE_USE_MOCK_LLM=true   # 只在想强制用本地 Mock 出图时才打开
 ```
 
-> `.env.local` 已加入 `.gitignore`，不会被提交，Key 安全。
+> **前端不再持有任何大模型 Key。** `VITE_` 前缀的变量会被 Vite 内联进打包产物，
+> 写在 `.env.local` 里也等于公开发布。现在 Key 只存在后端 `server/.env` 的 `LLM_API_KEY`，
+> 前端调 `GET /api/chat/status` 探测后端有没有配好，再走 `POST /api/chat`。
+> 未配置时自动回落到 `src/mock/llm.ts` 的关键词规则出图。
 
 ## 目录结构
 
@@ -103,11 +107,11 @@ src/
 
 - 进入 `/#/ai`：用一句话描述需求，AI 生成图表并实时预览，可展开查看配置 JSON。
 - 链路：**自然语言 → 请求层出图 → 配置校验 → Pinia → 渲染**。
-  - `api/llm.ts`：`generateChartConfig()` 走 OpenAI 兼容的 **Function Calling**（`render_chart` 工具），
-    强制模型返回结构化配置；
+  - `api/llm.ts`：`generateChartConfig()` 调后端代理 `POST /api/chat`（后端再走 OpenAI 兼容的
+    **Function Calling**，`render_chart` 工具），强制模型返回结构化配置；
   - `utils/chartSchema.ts`：`extractJson` + 按类型深度校验 / 归一化，非法配置返回 `null`；
   - `stores/ai.ts`：维护对话 / 加载 / 错误态，校验失败时用 `fallbackChartConfig()` **降级兜底**，保证不崩页。
-- **无 Key 可演示**：未配置有效 API Key（或 `VITE_USE_MOCK_LLM=true`）时自动走 `mock/llm.ts`
+- **无 Key 可演示**：后端未配置有效 `LLM_API_KEY`（`/api/chat/status` 返回 `available:false`）或 `VITE_USE_MOCK_LLM=true` 时自动走 `mock/llm.ts`
   的关键词规则出图，流程与真实模型一致。
 
 ## AI 出图增强（Day 9）

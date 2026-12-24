@@ -1,6 +1,6 @@
 # 智慧大屏全栈（smart-city-fullstack）
 
-> AI 数据可视化大屏的**前后端一体化**项目：Vue 3 大屏前端 + Node.js 自建后端，图表数据不再写死 Mock，全部由 SQLite 真实驱动。
+> AI 数据可视化大屏的**前后端一体化**项目：Vue 3 大屏前端 + Node.js 自建后端，图表数据不再写死 Mock，而是由 SQLite **明细表 + SQL 聚合** 现算出来。
 
 <p>
   <img alt="Vue" src="https://img.shields.io/badge/Vue-3.5-42b883">
@@ -23,10 +23,12 @@
 **核心闭环**：
 
 ```
-修改数据库/调接口 → 前端图表实时变化
+写一条业务明细（GDP 记录 / 交通记录） → SQL 聚合 → 前端六张图自动变化
 ```
 
-不是前端假数据，是真的走网络请求落库回来的。
+不是前端假数据，也不是把 ECharts 配置塞进数据库：后端存的是 `gdp_record`、`traffic_record`
+这类**明细行**，`/api/dashboard/overview` 每次用 `GROUP BY / SUM / AVG` 现算，所以「新增一条记录，
+折线图自己就变了」是真的成立的。
 
 ---
 
@@ -55,10 +57,10 @@
 | 鉴权 | JWT（`jsonwebtoken`）+ bcrypt 密码哈希 |
 | 配置 | dotenv |
 | 跨域 | cors |
-| 校验 | zod（登录 / items / 大屏 / 区县参数统一校验） |
+| 校验 | zod（登录 / 对话 / 区县参数统一校验） |
 | 限流 | express-rate-limit（全局 300 次/分，登录 20 次/15 分） |
 | 文档 | swagger-ui-express（`/api-docs` 可交互接口文档） |
-| 测试 | node:test + supertest（33 个接口用例） |
+| 测试 | node:test + supertest（35 个接口用例） |
 
 ---
 
@@ -68,7 +70,7 @@
 smart-city-fullstack/
 ├── package.json              # 根工作区：一条命令同时起前后端
 ├── 一键启动.bat              # Windows 双击即跑（自动装依赖 + 起服务）
-├── API.md                    # 完整接口文档（14 个接口）
+├── API.md                    # 完整接口文档（12 个接口）
 ├── README.md
 ├── .github/workflows/        # CI：lint + 单测 + 构建 + 部署 Pages
 │
@@ -76,6 +78,9 @@ smart-city-fullstack/
 │   ├── index.js              # 进程入口（只负责 listen）
 │   ├── app.js                # Express 应用组装 + 全部路由（可被测试直接 require）
 │   ├── db.js                 # SQLite 连接 / 建表 / 索引 / seed / 预编译语句
+│   ├── dashboard.js          # 大屏总览：六张图全部由 SQL 聚合现算
+│   ├── collector.js          # 服务端定时采集器（按分时基线采样写 realtime_log）
+│   ├── llm.js                # 大模型代理（/api/chat、/api/chat/stream），Key 只在服务端
 │   ├── auth.js               # bcrypt + JWT 签发 + 鉴权中间件
 │   ├── validation.js         # zod 参数校验 schema + validate 中间件
 │   ├── logger.js             # 请求日志中间件（方法 / 路径 / 状态码 / 耗时）
@@ -125,7 +130,17 @@ npm install
 PORT=3000
 JWT_SECRET=my-app-secret-change-me-in-production
 JWT_EXPIRES=2h
+
+# 大模型（可选）：Key 只存在服务端，前端永远拿不到
+LLM_BASE_URL=https://api.deepseek.com/v1
+LLM_API_KEY=sk-你的真实Key
+LLM_MODEL=deepseek-chat
+
+# 实时采集间隔（毫秒，默认 3000）
+COLLECTOR_INTERVAL_MS=3000
 ```
+
+> 不填 `LLM_API_KEY` 也能跑：`/api/chat/status` 会返回 `available:false`，前端自动退回内置 Mock 出图。
 
 **前端** `web/.env.local`（已内置，关闭 Mock）：
 
@@ -133,8 +148,12 @@ JWT_EXPIRES=2h
 VITE_API_BASE_URL=/api
 VITE_USE_MOCK=false
 VITE_MOCK_SCENARIO=normal
-VITE_USE_MOCK_LLM=true
+# 不设则自动探测后端：后端配了 Key 就真实调用，没配就退回 Mock
+# VITE_USE_MOCK_LLM=true
 ```
+
+> 前端环境变量里**不再有**任何 `VITE_LLM_*`：`VITE_` 前缀会被 Vite 内联进打包产物，
+> 等于把 Key 公开给所有人。现在前端只调自己的 `/api/chat`。
 
 ### 3. 一键启动
 
@@ -175,18 +194,23 @@ npm run dev:web      # 只起前端
 
 ## 接口一览
 
-完整文档见 [`API.md`](./API.md)（共 **14 个接口**）；想直接点着调，打开 **`http://localhost:3000/api-docs`**（Swagger UI，支持填 token 后 Try it out），静态版见 [`docs/openapi.json`](./docs/openapi.json)。
+完整文档见 [`API.md`](./API.md)（共 **12 个接口**）；想直接点着调，打开 **`http://localhost:3000/api-docs`**（Swagger UI，支持填 token 后 Try it out），静态版见 [`docs/openapi.json`](./docs/openapi.json)。
 
 | 分组 | 接口 | 鉴权 |
 |---|---|---|
 | 基础 | `GET /api/health` | 否 |
 | 鉴权 | `POST /api/login`、`GET /api/me` | 部分 |
-| CRUD | `GET/POST/PUT/DELETE /api/items` | 写操作需要 |
-| 大屏 | `GET/PUT /api/dashboard/overview` | 写操作需要 |
-| 实时 | `GET /api/dashboard/realtime`、`/history` | 否 |
+| 大屏 | `GET /api/dashboard/overview` | 否 |
+| 实时 | `GET /api/dashboard/realtime`（只读，最新一条）、`GET /api/dashboard/realtime/history` | 否 |
+| 实时 | `POST /api/dashboard/realtime`（手工触发一次采集） | 是 |
 | 地图 | `GET /api/dashboard/map/geojson` | 否 |
 | 地图 | `GET /api/dashboard/map/districts` | 否 |
 | 地图 | `PUT /api/dashboard/map/districts/:name` | 是 |
+| 智能对话 | `GET /api/chat/status` | 否 |
+| 智能对话 | `POST /api/chat`、`POST /api/chat/stream` | 否（服务端限流 30 次/分） |
+
+> `GET` 是安全方法，所以 `/api/dashboard/realtime` **只读**；写入只发生在服务端采集器
+> （`collector.js` 按 `COLLECTOR_INTERVAL_MS` 定时采样）和需要登录的 `POST` 里。
 
 统一响应格式：
 
@@ -225,17 +249,32 @@ GeoJSON 162 KB，做了三层处理：
 
 - 表名避开关键字：综合指数列名用 `index_val`，接口层映射回 `index`
 - 全部 SQL 走**预编译语句**（`?` 占位符），防注入 + 复用提升性能
-- 大屏配置用「先删后插」保证只有一份最新
+- 明细表 `gdp_record(district, year, value)` 上建 `(district, year)` 唯一索引，写入用 upsert，天然幂等
 - 区县数据用 `INSERT ... ON CONFLICT DO UPDATE`（upsert）
+- 改区县 GDP 时在同一事务里同时更新 `district` 和当年 `gdp_record`，总览聚合立刻跟着变
+
+### 4.1 总览接口是「聚合」出来的，不是存下来的
+
+| 图表 | 数据来源（SQL） |
+|---|---|
+| GDP 趋势 | `gdp_record` 按 `year` 分组 `SUM(value)` |
+| 三次产业结构 | `district.industry` 存的是 JSON 数组，用 `json_each()` 展开后按产业名 `SUM` |
+| 区县 GDP 排行 | `district` 按 `gdp` 降序 `LIMIT 8` |
+| 常住人口排行 | `district` 按 `population` 降序 `LIMIT 6` |
+| 分时交通指数 | `traffic_record` 按 `hour` 分组 `AVG(index_val)`，近 7 天 |
+| 总览指标卡 | `COUNT(*)` / `SUM(gdp)` / `SUM(population)` / `AVG(index_val)` |
+
+以前 `dashboard` 表里存的是 ECharts 配置 JSON（`payload` 字段），后端根本不知道自己存的是
+「GDP」还是「交通」；现在整张 `dashboard` 表已经删掉，接口每次现算。
 
 ### 5. 后端健壮性
 
 | 能力 | 做法 |
 |---|---|
-| 参数校验 | `validation.js` 用 **zod** 定义 schema，`validate()` 中间件统一校验登录 / items / 大屏 / 区县入参，失败返回 `400 + 中文提示`，顺便完成 trim、类型转换、默认值 |
-| 限流 | `express-rate-limit`：全局限 300 次/分，`/api/login` 另加 20 次/15 分；测试环境自动跳过 |
+| 参数校验 | `validation.js` 用 **zod** 定义 schema，`validate()` 中间件统一校验登录 / 对话 / 区县入参，失败返回 `400 + 中文提示`，顺便完成 trim、类型转换、默认值 |
+| 限流 | `express-rate-limit`：全局限 300 次/分，`/api/login` 20 次/15 分，`/api/chat` 30 次/分；测试环境自动跳过 |
 | 请求日志 | `logger.js` 在每个响应结束时打印 `方法 路径 状态码 耗时 体积`，不引第三方日志库 |
-| 索引 | `items.create_time`、`items.status`、`realtime_log.create_time`、`district.gdp`（`district.name` 的 UNIQUE 约束自带索引） |
+| 索引 | `gdp_record(district, year)` 唯一索引、`traffic_record(stat_date, hour)` 唯一索引、`realtime_log.create_time`、`district.gdp`（`district.name` 的 UNIQUE 约束自带索引） |
 | 错误兜底 | JSON 解析失败 → `400 请求体不是合法的 JSON`；未知路由 → `404 统一结构`；其余异常 → `500` 不透栈 |
 | 结构 | `app.js`（组装）与 `index.js`（监听）拆开，测试可直接 `require('../app')` + supertest，无需占端口 |
 
@@ -243,6 +282,9 @@ GeoJSON 162 KB，做了三层处理：
 
 - 密码 bcrypt 哈希，不存明文
 - JWT 2 小时过期，写操作强制校验
+- **大模型 Key 只存在服务端**：前端调 `/api/chat`，后端带上 `server/.env` 里的 Key 转发；
+  上游报错只记服务端日志、不把上游响应体回传给前端（避免泄漏 Key / 内部信息），
+  前端打包产物里 grep 不到任何 `LLM_API_KEY`
 - GeoJSON 文件名做字符白名单（`[A-Za-z0-9_-]`），防路径穿越
 - CORS 默认仅放行本机 `localhost` / `127.0.0.1` 端口；生产用 `CORS_ORIGIN`（逗号分隔）配置精确白名单
 - 管理员初始密码支持 `ADMIN_PASSWORD` 环境变量覆盖；生产务必修改默认 `admin/123456` 与 `JWT_SECRET`
@@ -267,9 +309,13 @@ Invoke-RestMethod -Method Put -Uri "http://localhost:3000/api/dashboard/map/dist
 
 # 3. 刷新 http://localhost:5173/#/map
 #    → 图例上限从 220 变成 9999，右侧详情 GDP 显示 9999
+#    → 回到数据大屏，区县 GDP 排行第一变成渝中 9999，GDP 趋势最后一年同步增加
 ```
 
 改回来把 `gdp` 换回 `121`、`index` 换回 `92` 即可。
+
+**这条联动是聚合算出来的**：`PUT districts/:name` 在同一事务里写了 `gdp_record`，
+大屏的 `region` 和 `gdp` 两张图都是读的时候现算，所以不需要「重新生成配置」。
 
 ---
 
@@ -283,8 +329,8 @@ Invoke-RestMethod -Method Put -Uri "http://localhost:3000/api/dashboard/map/dist
 | `npm run build` | 前端类型检查 + 打包 |
 | `npm run typecheck` | `vue-tsc --noEmit` 纯类型检查 |
 | `npm run test` | 前端 Vitest 单测 + 后端接口测试（全量） |
-| `npm run test:web` | 只跑前端 Vitest 单测（53 个用例） |
-| `npm run test:server` | 只跑后端接口测试（33 个用例） |
+| `npm run test:web` | 只跑前端 Vitest 单测（60 个用例） |
+| `npm run test:server` | 只跑后端接口测试（35 个用例） |
 | `npm run lint` | ESLint 检查 |
 | `npm run docs:export` | 导出 `docs/openapi.json`（可导入 Postman / Apifox） |
 
@@ -320,6 +366,11 @@ CI 的 Node 版本固定为 **22**（后端用 Node 内置 `node:sqlite`，要�
 - [x] 后端接口加请求日志、限流、zod 参数校验
 - [x] 后端接口测试（node:test + supertest）+ CI server job
 - [x] Swagger UI 交互式接口文档（`/api-docs`）
+- [x] 大屏数据改为明细表 + SQL 聚合（废弃 `dashboard.payload`）
+- [x] 大模型 Key 挪到服务端代理，前端不再内联 Key
+- [x] 实时接口读写分离 + 服务端定时采集器
+- [x] 补齐重庆 38 个区县数据，移除脚手架 `items` 模块
+- [ ] 后端托管到公网，让 Pages 线上真的连后端（现在线上仍走 Mock 兜底）
 - [ ] Playwright E2E（登录 + 地图主流程）
 - [ ] Docker Compose 一键起前后端 + DB
 - [ ] 区县指标接入定时任务，替代手工 PUT

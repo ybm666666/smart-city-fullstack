@@ -56,7 +56,16 @@ export const useDashboardStore = defineStore('dashboard', () => {
   let rtTimer: number | undefined
 
   async function tickRealtime() {
-    const point = await fetchRealtimePoint()
+    let point: RealtimePoint | null
+    try {
+      point = await fetchRealtimePoint()
+    } catch {
+      return // 实时接口偶发失败不该打断大屏，下一个 tick 再说
+    }
+    if (!point) return // 后端还没采到样本
+    // 轮询间隔（1.5s）比服务端采集间隔（3s）快，同一条样本不重复入列
+    const last = realtime.value[realtime.value.length - 1]
+    if (last && last.time === point.time) return
     realtime.value.push(point)
     // 滚动窗口：仅保留最近 N 个点，避免数组无限增长
     if (realtime.value.length > REALTIME_MAX) {

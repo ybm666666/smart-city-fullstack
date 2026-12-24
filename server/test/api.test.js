@@ -2,13 +2,15 @@
  * 后端接口测试（node:test + supertest）
  *
  * 用临时数据库文件（DB_FILE）隔离，跑测试不会污染 server/data.db。
- * 覆盖：健康检查 / 登录鉴权 / items CRUD / 大屏总览 / 实时数据 / 地图区县 / 参数校验 / 404。
+ * 覆盖：健康检查 / 登录鉴权 / 大屏总览（明细表聚合）/ 实时数据（读写分离）/
+ *       地图区县（38 个）/ 大模型代理（Key 不出服务端）/ 参数校验 / 404。
  *
  * 运行：npm --workspace server run test
  */
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
+const http = require('node:http');
 const { before, after, describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -58,11 +60,21 @@ describe('基础', () => {
     assert.equal(res.body.code, 404);
   });
 
-  it('Swagger 文档可访问', async () => {
+  it('模板残留的 /api/items 已移除', async () => {
+    const res = await request(app).get('/api/items');
+    assert.equal(res.status, 404);
+  });
+
+  it('Swagger 文档可访问且路径已同步', async () => {
     const spec = await request(app).get('/api-docs.json');
     assert.equal(spec.status, 200);
     assert.equal(spec.body.openapi, '3.0.3');
     assert.ok(spec.body.paths['/api/login']);
+    assert.ok(spec.body.paths['/api/chat']);
+    assert.ok(spec.body.paths['/api/dashboard/overview'].get);
+    assert.equal(spec.body.paths['/api/dashboard/overview'].put, undefined);
+    assert.ok(spec.body.paths['/api/dashboard/realtime'].post);
+    assert.equal(spec.body.paths['/api/items'], undefined);
     const ui = await request(app).get('/api-docs/');
     assert.equal(ui.status, 200);
   });
@@ -107,86 +119,7 @@ describe('登录鉴权', () => {
   });
 });
 
-describe('items CRUD', () => {
-  let createdId = 0;
-
-  it('未登录新增返回 401', async () => {
-    const res = await request(app).post('/api/items').send({ title: 'x' });
-    assert.equal(res.status, 401);
-  });
-
-  it('新增成功', async () => {
-    const res = await auth(request(app).post('/api/items')).send({
-      title: '接口测试记录',
-      content: '来自 supertest',
-      status: 'todo'
-    });
-    assert.equal(res.status, 200);
-    assert.equal(res.body.data.title, '接口测试记录');
-    assert.equal(res.body.data.status, 'todo');
-    createdId = res.body.data.id;
-    assert.ok(createdId > 0);
-  });
-
-  it('title 为空返回 400', async () => {
-    const res = await auth(request(app).post('/api/items')).send({ title: '   ' });
-    assert.equal(res.status, 400);
-    assert.equal(res.body.code, 400);
-  });
-
-  it('status 非法返回 400', async () => {
-    const res = await auth(request(app).post('/api/items')).send({ title: 'x', status: 'bogus' });
-    assert.equal(res.status, 400);
-  });
-
-  it('列表分页 + 关键词查询', async () => {
-    const all = await request(app).get('/api/items?page=1&pageSize=5');
-    assert.equal(all.status, 200);
-    assert.equal(all.body.data.pageSize, 5);
-    assert.ok(all.body.data.total >= 2);
-
-    const kw = await request(app).get('/api/items?keyword=' + encodeURIComponent('接口测试'));
-    assert.equal(kw.status, 200);
-    assert.ok(kw.body.data.list.some((it) => it.id === createdId));
-    assert.equal(kw.body.data.total, 1);
-  });
-
-  it('关键词含 LIKE 通配符不会匹配全部', async () => {
-    const res = await request(app).get('/api/items?keyword=%25');
-    assert.equal(res.status, 200);
-    // % 被转义为字面量，正常标题里不含 %，所以应当查不到
-    assert.equal(res.body.data.total, 0);
-  });
-
-  it('编辑成功', async () => {
-    const res = await auth(request(app).put(`/api/items/${createdId}`)).send({ title: '已修改' });
-    assert.equal(res.status, 200);
-    assert.equal(res.body.data.title, '已修改');
-    assert.equal(res.body.data.status, 'todo'); // 未传的字段保留原值
-  });
-
-  it('编辑不存在的记录返回业务错误', async () => {
-    const res = await auth(request(app).put('/api/items/999999')).send({ title: 'x' });
-    assert.equal(res.body.code, 1);
-    assert.match(res.body.msg, /不存在/);
-  });
-
-  it('非法 id 返回 400', async () => {
-    const res = await auth(request(app).put('/api/items/abc')).send({ title: 'x' });
-    assert.equal(res.status, 400);
-  });
-
-  it('删除成功', async () => {
-    const res = await auth(request(app).delete(`/api/items/${createdId}`));
-    assert.equal(res.status, 200);
-    assert.equal(res.body.data.id, createdId);
-
-    const again = await auth(request(app).delete(`/api/items/${createdId}`));
-    assert.equal(again.body.code, 1);
-  });
-});
-
-describe('大屏接口', () => {
+describe('大屏总览（明细表 SQL 聚合）', () => {
   it('GET /api/dashboard/overview 返回 DashboardData 契约', async () => {
     const res = await request(app).get('/api/dashboard/overview');
     assert.equal(res.status, 200);
@@ -196,40 +129,27 @@ describe('大屏接口', () => {
     assert.ok(Array.isArray(res.body.data.indicators));
   });
 
-  it('PUT /api/dashboard/overview 未登录返回 401', async () => {
-    const res = await request(app).put('/api/dashboard/overview').send({});
-    assert.equal(res.status, 401);
+  it('六张图都有真实聚合结果（不是空壳）', async () => {
+    const { data } = (await request(app).get('/api/dashboard/overview')).body;
+    assert.equal(data.gdp.xAxis.length, 6, 'gdp 应有 6 年（2019-2024）');
+    assert.equal(data.gdp.series.length, 6);
+    assert.ok(data.industry.data.length >= 3, '产业结构应至少 3 个分类');
+    assert.equal(data.region.xAxis.length, 8, '区县 GDP 排行 Top 8');
+    assert.equal(data.population.xAxis.length, 6, '常住人口排行 Top 6');
+    assert.equal(data.traffic.xAxis.length, 24, '分时指数应有 24 小时');
+    assert.equal(data.traffic.xAxis[0], '00:00');
+    assert.ok(data.indicators.length >= 3);
   });
 
-  it('PUT /api/dashboard/overview 结构不合法返回 400', async () => {
-    const res = await auth(request(app).put('/api/dashboard/overview')).send({ gdp: 'bad' });
-    assert.equal(res.status, 400);
-    assert.equal(res.body.code, 400);
+  it('底部指标由 district 表 COUNT / SUM 算出来（覆盖 38 个区县）', async () => {
+    const { data } = (await request(app).get('/api/dashboard/overview')).body;
+    const cover = data.indicators.find((i) => i.label.includes('覆盖区县数'));
+    assert.equal(cover.value, 38);
   });
 
-  it('PUT /api/dashboard/overview 写入后能读回（同事务替换）', async () => {
-    const before = await request(app).get('/api/dashboard/overview');
-    const payload = before.body.data;
-    payload.indicators = [{ label: '测试指标', value: 1, unit: '%' }];
-
-    const put = await auth(request(app).put('/api/dashboard/overview')).send(payload);
-    assert.equal(put.status, 200);
-    assert.equal(put.body.data.updated, true);
-
-    const after = await request(app).get('/api/dashboard/overview');
-    assert.equal(after.body.data.indicators[0].label, '测试指标');
-  });
-
-  it('GET /api/dashboard/realtime 生成数据点并落库', async () => {
-    const res = await request(app).get('/api/dashboard/realtime');
-    assert.equal(res.status, 200);
-    assert.match(res.body.data.time, /^\d{2}:\d{2}:\d{2}$/);
-    assert.equal(typeof res.body.data.value, 'number');
-
-    const history = await request(app).get('/api/dashboard/realtime/history?limit=5');
-    assert.equal(history.status, 200);
-    assert.ok(history.body.data.list.length >= 1);
-    assert.ok(history.body.data.list.length <= 5);
+  it('没有「整份写入 ECharts 配置」的接口了', async () => {
+    const res = await auth(request(app).put('/api/dashboard/overview')).send({ gdp: {} });
+    assert.equal(res.status, 404);
   });
 });
 
@@ -256,13 +176,19 @@ describe('地图接口', () => {
     assert.match(res.body.msg, /etcpasswd/);
   });
 
-  it('GET districts 返回区县列表（按 GDP 降序）', async () => {
+  it('GET districts 返回 38 个区县（与 geojson 对齐）且按 GDP 降序', async () => {
     const res = await request(app).get('/api/dashboard/map/districts');
     assert.equal(res.status, 200);
-    assert.ok(res.body.data.list.length >= 9);
+    assert.equal(res.body.data.total, 38);
     const gdps = res.body.data.list.map((d) => d.gdp);
     assert.deepEqual(gdps, [...gdps].sort((a, b) => b - a));
     assert.ok(Array.isArray(res.body.data.list[0].industry));
+
+    // 名称必须和 geojson 的 feature.name 一一对应，否则地图上有空白区县
+    const geo = await request(app).get('/api/dashboard/map/geojson');
+    const geoNames = geo.body.features.map((f) => f.properties.name).sort();
+    const dbNames = res.body.data.list.map((d) => d.name).sort();
+    assert.deepEqual(dbNames, geoNames);
   });
 
   it('PUT districts 未登录返回 401', async () => {
@@ -282,6 +208,27 @@ describe('地图接口', () => {
     const list = await request(app).get('/api/dashboard/map/districts');
     const hit = list.body.data.list.find((d) => d.name === '渝北区');
     assert.equal(hit.gdp, 321.5);
+  });
+
+  it('改区县 GDP 后，大屏总览自动跟着变（业务闭环）', async () => {
+    const before = (await request(app).get('/api/dashboard/overview')).body.data;
+    const beforeGdp2024 = before.gdp.series[before.gdp.series.length - 1];
+
+    const res = await auth(request(app).put('/api/dashboard/map/districts/渝北区')).send({
+      gdp: 500
+    });
+    assert.equal(res.status, 200);
+
+    const after = (await request(app).get('/api/dashboard/overview')).body.data;
+    // 区县 GDP 排行：渝北仍是第一，数值变成 500
+    assert.equal(after.region.xAxis[0], '渝北');
+    assert.equal(after.region.series[0], 500);
+    // 年度 GDP 明细同事务更新过，折线最后一年应当 += 500 - 321.5
+    const afterGdp2024 = after.gdp.series[after.gdp.series.length - 1];
+    assert.equal(Math.round((afterGdp2024 - beforeGdp2024) * 10) / 10, 178.5);
+
+    // 改回原值，避免影响后面的用例
+    await auth(request(app).put('/api/dashboard/map/districts/渝北区')).send({ gdp: 220 });
   });
 
   it('PUT districts 非数字返回 400', async () => {
@@ -304,5 +251,194 @@ describe('地图接口', () => {
     });
     assert.equal(res.body.code, 1);
     assert.match(res.body.msg, /不存在/);
+  });
+});
+
+describe('实时数据（读写分离）', () => {
+  it('GET /api/dashboard/realtime 只读：没有样本时返回 null，且不会写库', async () => {
+    const empty = await request(app).get('/api/dashboard/realtime');
+    assert.equal(empty.status, 200);
+    assert.equal(empty.body.data, null);
+
+    // 连刷 3 次 GET，库里还是 0 条 —— 证明 GET 没有副作用
+    await request(app).get('/api/dashboard/realtime');
+    await request(app).get('/api/dashboard/realtime');
+    await request(app).get('/api/dashboard/realtime');
+    const history = await request(app).get('/api/dashboard/realtime/history?limit=100');
+    assert.equal(history.body.data.total, 0);
+  });
+
+  it('POST /api/dashboard/realtime 未登录返回 401', async () => {
+    const res = await request(app).post('/api/dashboard/realtime');
+    assert.equal(res.status, 401);
+  });
+
+  it('POST /api/dashboard/realtime 采集一个点并落库，GET 能读到', async () => {
+    const post = await auth(request(app).post('/api/dashboard/realtime'));
+    assert.equal(post.status, 200);
+    assert.match(post.body.data.time, /^\d{2}:\d{2}:\d{2}$/);
+    assert.equal(typeof post.body.data.value, 'number');
+    // 基线来自 traffic_record 的当前小时均值（0.5 ~ 2.7 之间），不可能是「正弦波」那种几十
+    assert.ok(post.body.data.value > 0 && post.body.data.value < 5);
+
+    const latest = await request(app).get('/api/dashboard/realtime');
+    assert.equal(latest.body.data.time, post.body.data.time);
+
+    const history = await request(app).get('/api/dashboard/realtime/history?limit=5');
+    assert.equal(history.body.data.total, 1);
+  });
+
+  it('再采集一次：history 增加一条，最新点是最新那次', async () => {
+    const post = await auth(request(app).post('/api/dashboard/realtime'));
+    const history = await request(app).get('/api/dashboard/realtime/history?limit=5');
+    assert.equal(history.body.data.total, 2);
+    assert.equal(history.body.data.list[history.body.data.list.length - 1].time, post.body.data.time);
+  });
+});
+
+describe('大模型代理（Key 不出服务端）', () => {
+  // 起一个假的「上游大模型」服务，验证后端确实转发、且不会把 Key 回给浏览器
+  let upstream;
+  let baseUrl;
+  let lastUpstreamBody;
+
+  before(async () => {
+    upstream = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        lastUpstreamBody = JSON.parse(raw || '{}');
+        const auth2 = req.headers.authorization;
+
+        if (req.url === '/v1/chat/completions' && lastUpstreamBody.stream) {
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write('data: {"choices":[{"delta":{"content":"你好"}}]}\n\n');
+          res.write('data: {"choices":[{"delta":{"content":"，世界"}}]}\n\n');
+          res.write('data: [DONE]\n\n');
+          return res.end();
+        }
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  role: 'assistant',
+                  content: `ok from upstream (auth=${auth2 ? 'present' : 'missing'})`,
+                  tool_calls: [
+                    { function: { name: 'render_chart', arguments: '{"type":"line"}' } }
+                  ]
+                }
+              }
+            ]
+          })
+        );
+      });
+    });
+    await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+    baseUrl = `http://127.0.0.1:${upstream.address().port}/v1`;
+  });
+
+  after(async () => {
+    await new Promise((resolve) => upstream.close(resolve));
+    delete process.env.LLM_API_KEY;
+    delete process.env.LLM_BASE_URL;
+  });
+
+  it('未配置 Key 时 /api/chat/status 返回 available=false', async () => {
+    delete process.env.LLM_API_KEY;
+    const res = await request(app).get('/api/chat/status');
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.available, false);
+    assert.equal(res.body.data.model, null);
+  });
+
+  it('未配置 Key 时 /api/chat 返回 503，不会去调上游', async () => {
+    delete process.env.LLM_API_KEY;
+    const res = await request(app)
+      .post('/api/chat')
+      .send({ messages: [{ role: 'user', content: 'hi' }] });
+    assert.equal(res.status, 503);
+    assert.equal(res.body.code, 503);
+  });
+
+  it('messages 为空 / 结构不合法返回 400', async () => {
+    process.env.LLM_API_KEY = 'sk-test-key-not-real';
+    process.env.LLM_BASE_URL = baseUrl;
+
+    const empty = await request(app).post('/api/chat').send({ messages: [] });
+    assert.equal(empty.status, 400);
+    assert.equal(empty.body.code, 400);
+
+    const bad = await request(app)
+      .post('/api/chat')
+      .send({ messages: [{ role: 'hacker', content: 'x' }] });
+    assert.equal(bad.status, 400);
+  });
+
+  it('配置了 Key：后端代发请求，响应里只有 content / toolArguments', async () => {
+    process.env.LLM_API_KEY = 'sk-test-key-not-real';
+    process.env.LLM_BASE_URL = baseUrl;
+    process.env.LLM_MODEL = 'test-model';
+
+    const status = await request(app).get('/api/chat/status');
+    assert.equal(status.body.data.available, true);
+    assert.equal(status.body.data.model, 'test-model');
+
+    const res = await request(app)
+      .post('/api/chat')
+      .send({ messages: [{ role: 'user', content: '用折线图看 GDP' }] });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.data.toolArguments, '{"type":"line"}');
+    assert.match(res.body.data.content, /upstream/);
+
+    // 上游收到了 Key（在请求头里），但响应体里绝不能出现它
+    assert.equal(JSON.stringify(res.body).includes('sk-test-key-not-real'), false);
+    // 模型名与 messages 确实透传给了上游
+    assert.equal(lastUpstreamBody.model, 'test-model');
+    assert.equal(lastUpstreamBody.messages[0].content, '用折线图看 GDP');
+  });
+
+  it('tools / toolChoice 会透传给上游', async () => {
+    process.env.LLM_API_KEY = 'sk-test-key-not-real';
+    process.env.LLM_BASE_URL = baseUrl;
+
+    const res = await request(app)
+      .post('/api/chat')
+      .send({
+        messages: [{ role: 'user', content: 'x' }],
+        tools: [{ type: 'function', function: { name: 'render_chart', parameters: {} } }],
+        toolChoice: { type: 'function', function: { name: 'render_chart' } }
+      });
+    assert.equal(res.status, 200);
+    assert.equal(lastUpstreamBody.tools[0].function.name, 'render_chart');
+    assert.equal(lastUpstreamBody.tool_choice.function.name, 'render_chart');
+  });
+
+  it('/api/chat/stream 以 SSE 原样转发', async () => {
+    process.env.LLM_API_KEY = 'sk-test-key-not-real';
+    process.env.LLM_BASE_URL = baseUrl;
+
+    const res = await request(app)
+      .post('/api/chat/stream')
+      .send({ messages: [{ role: 'user', content: '你好' }] });
+    assert.equal(res.status, 200);
+    assert.match(res.headers['content-type'], /text\/event-stream/);
+    assert.match(res.text, /你好/);
+    assert.match(res.text, /\[DONE\]/);
+    assert.equal(res.text.includes('sk-test-key-not-real'), false);
+  });
+
+  it('上游挂了返回 502，且不回带上游报错原文', async () => {
+    process.env.LLM_API_KEY = 'sk-test-key-not-real';
+    // 指向一个不监听的端口
+    process.env.LLM_BASE_URL = 'http://127.0.0.1:1/v1';
+
+    const res = await request(app)
+      .post('/api/chat')
+      .send({ messages: [{ role: 'user', content: 'hi' }] });
+    assert.equal(res.status, 502);
+    assert.equal(res.body.msg, '无法连接模型服务');
   });
 });

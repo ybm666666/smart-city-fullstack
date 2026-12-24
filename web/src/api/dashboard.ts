@@ -66,13 +66,18 @@ export async function fetchDistricts(): Promise<DistrictStat[]> {
   return res.list
 }
 
-/** 拉取一个实时数据点（用于 dataset 增量更新演示） */
-export async function fetchRealtimePoint(): Promise<RealtimePoint> {
-  if (!USE_MOCK) return get<RealtimePoint>('/dashboard/realtime')
+/**
+ * 拉取最新一个实时数据点（用于 dataset 增量更新演示）
+ *
+ * 只读：服务端定时采集器每 3s 写一个点，这里只取最新那条，不再用 GET 触发写入。
+ * 库里还没样本时后端返回 data: null，前端直接忽略这一个 tick。
+ */
+export async function fetchRealtimePoint(): Promise<RealtimePoint | null> {
+  if (!USE_MOCK) return get<RealtimePoint | null>('/dashboard/realtime', undefined, { silent: true })
 
   await delay(200)
   const d = new Date()
-  // 正弦波 + 随机扰动，模拟随时间波动的指标
+  // Mock 模式（无后端 / 静态站点）：按「当前小时」的示意曲线生成
   const base = 60 + Math.sin(Date.now() / 3000) * 15
   return {
     time: `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`,

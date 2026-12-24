@@ -5,11 +5,14 @@ const fs = require('fs');
 const path = require('path');
 const { rateLimit } = require('express-rate-limit');
 const swaggerUi = require('swagger-ui-express');
-const { db, stmts, transaction } = require('./db');
+const { stmts, transaction } = require('./db');
 const { seedAdmin, login, authRequired } = require('./auth');
 const { validate, schemas } = require('./validation');
 const { requestLogger } = require('./logger');
 const { openapi } = require('./openapi');
+const { buildOverview } = require('./dashboard');
+const { collectSample } = require('./collector');
+const { router: llmRouter } = require('./llm');
 
 /**
  * 应用组装（不监听端口）
@@ -65,6 +68,16 @@ const loginLimiter = rateLimit({
   message: { code: 429, msg: '登录尝试过于频繁，请 15 分钟后再试', data: null }
 });
 
+// 大模型限流：单 IP 每分钟 30 次。Key 在服务端，被刷等于刷的是自己的账单
+const chatLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === 'test' || process.env.DISABLE_RATE_LIMIT === 'true',
+  message: { code: 429, msg: '对话请求过于频繁，请稍后再试', data: null }
+});
+
 app.use('/api', globalLimiter);
 
 // ---------- 工具 ----------
@@ -106,17 +119,16 @@ app.get('/', (req, res) => {
         <li><a href="/api/health">GET /api/health</a> — 健康检查</li>
         <li><b>POST /api/login</b> — 登录，body: {username, password}</li>
         <li><b>GET /api/me</b> — 当前用户（需 Bearer token）</li>
-        <li><a href="/api/items">GET /api/items</a> — 列表（?page=1&pageSize=10&keyword=x）</li>
-        <li>POST /api/items — 新增（需登录）</li>
-        <li>PUT /api/items/:id — 编辑（需登录）</li>
-        <li>DELETE /api/items/:id — 删除（需登录）</li>
-        <li><a href="/api/dashboard/overview">GET /api/dashboard/overview</a> — 大屏总览</li>
-        <li>PUT /api/dashboard/overview — 写入大屏总览（需登录）</li>
-        <li><a href="/api/dashboard/realtime">GET /api/dashboard/realtime</a> — 实时数据点</li>
+        <li><a href="/api/dashboard/overview">GET /api/dashboard/overview</a> — 大屏总览（明细表 SQL 聚合）</li>
+        <li><a href="/api/dashboard/realtime">GET /api/dashboard/realtime</a> — 最新实时点（只读）</li>
         <li><a href="/api/dashboard/realtime/history">GET /api/dashboard/realtime/history</a> — 实时历史</li>
+        <li><b>POST /api/dashboard/realtime</b> — 手动采集一个实时点（需登录）</li>
         <li><a href="/api/dashboard/map/geojson">GET /api/dashboard/map/geojson</a> — 地图 GeoJSON（原生）</li>
-        <li><a href="/api/dashboard/map/districts">GET /api/dashboard/map/districts</a> — 区县指标</li>
-        <li>PUT /api/dashboard/map/districts/:name — 改区县指标（需登录）</li>
+        <li><a href="/api/dashboard/map/districts">GET /api/dashboard/map/districts</a> — 区县指标（38 个）</li>
+        <li>PUT /api/dashboard/map/districts/:name — 改区县指标（需登录，会同步当年 GDP 明细）</li>
+        <li><b>GET /api/chat/status</b> — 服务端是否已配置大模型</li>
+        <li><b>POST /api/chat</b> — 大模型对话代理（非流式）</li>
+        <li><b>POST /api/chat/stream</b> — 大模型对话代理（SSE 流式）</li>
       </ul>
       <p style="color:#888">默认账号：admin / 123456</p>
     </body></html>
@@ -143,138 +155,44 @@ app.get('/api/me', authRequired, (req, res) => {
   ok(res, { uid: req.user.uid, username: req.user.username });
 });
 
-// ---------- items CRUD ----------
+// ---------- 大模型代理（Key 只存在服务端）----------
 
-// 列表：分页 + 关键词
-app.get('/api/items', (req, res) => {
-  try {
-    const { page, pageSize, keyword } = schemas.listQuery.parse(req.query);
-    const offset = (page - 1) * pageSize;
-
-    let list, total;
-    if (keyword) {
-      // 转义 LIKE 通配符 % _ 与转义符 \，避免用户输入被当作模式匹配
-      const escaped = keyword.replace(/[\\%_]/g, '\\$&');
-      const like = `%${escaped}%`;
-      list = stmts.listByKeyword.all(like, pageSize, offset);
-      total = stmts.countByKeyword.get(like).n;
-    } else {
-      list = stmts.listAll.all(pageSize, offset);
-      total = stmts.countAll.get().n;
-    }
-
-    ok(res, { list, total, page, pageSize });
-  } catch (e) {
-    next500(res, e);
-  }
-});
-
-// 新增（需登录）
-app.post('/api/items', authRequired, validate(schemas.itemCreate), (req, res) => {
-  try {
-    const { title, content, status } = req.body;
-    const t = now();
-    const info = stmts.insert.run(title, content, status, t, t);
-    const row = stmts.findById.get(info.lastInsertRowid);
-    ok(res, row);
-  } catch (e) {
-    next500(res, e);
-  }
-});
-
-// 编辑（需登录）
-app.put('/api/items/:id', authRequired, validate(schemas.itemUpdate), (req, res) => {
-  try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ code: 400, msg: 'id 不合法', data: null });
-
-    const row = stmts.findById.get(id);
-    if (!row) return fail(res, '记录不存在');
-
-    const title = req.body.title !== undefined ? req.body.title : row.title;
-    const content = req.body.content !== undefined ? req.body.content : row.content;
-    const status = req.body.status !== undefined ? req.body.status : row.status;
-
-    stmts.update.run(title, content, status, now(), id);
-    ok(res, stmts.findById.get(id));
-  } catch (e) {
-    next500(res, e);
-  }
-});
-
-// 删除（需登录）
-app.delete('/api/items/:id', authRequired, (req, res) => {
-  try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ code: 400, msg: 'id 不合法', data: null });
-
-    const row = stmts.findById.get(id);
-    if (!row) return fail(res, '记录不存在');
-
-    stmts.remove.run(id);
-    ok(res, { id });
-  } catch (e) {
-    next500(res, e);
-  }
-});
+app.use('/api/chat', chatLimiter);
+app.use('/api', llmRouter);
 
 // ============ 大屏数据接口 ============
 
-// 获取大屏总览数据（前端 DashboardData 契约）
+// 大屏总览：全部由明细表 SQL 聚合而来（不再存一份 ECharts 配置 JSON）
+// 改一条明细 / 改一个区县的 gdp，下次请求图表数字就会变
 app.get('/api/dashboard/overview', (req, res) => {
   try {
-    const row = stmts.dashGet.get();
-    if (!row) return fail(res, '暂无大屏数据');
-    ok(res, JSON.parse(row.payload));
+    ok(res, buildOverview());
   } catch (e) {
     next500(res, e);
   }
 });
 
-// 写入/更新大屏总览数据（需登录，用于后台改数）
-app.put('/api/dashboard/overview', authRequired, (req, res) => {
-  try {
-    const parsed = schemas.overview.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({
-        code: 400,
-        msg: `数据格式错误：${parsed.error.issues[0]?.message || '结构不合法'}`,
-        data: null
-      });
-    }
-    const payload = parsed.data;
-
-    // 先删后插必须在同一事务里，避免插入失败导致大屏配置被清空
-    transaction(() => {
-      stmts.dashReplace.run();
-      stmts.dashInsert.run(JSON.stringify(payload), now());
-    })();
-    ok(res, { updated: true });
-  } catch (e) {
-    next500(res, e);
-  }
-});
-
-// 实时数据点：生成一个点、落库、返回（前端用于 dataset 增量更新）
+// 最新一个实时点（只读，不写库）
+// 写入交给服务端定时采集器（collector.js）或 POST /api/dashboard/realtime
 app.get('/api/dashboard/realtime', (req, res) => {
   try {
-    const d = new Date();
-    const pad = (n) => String(n).padStart(2, '0');
-    const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-
-    // 正弦波 + 随机扰动，模拟真实波动
-    const base = 60 + Math.sin(Date.now() / 3000) * 15;
-    const value = Math.round((base + Math.random() * 10) * 10) / 10;
-
-    stmts.rtInsert.run(time, value, now());
-    stmts.rtCleanup.run(); // 仅保留最近 200 个实时点，防止表无限增长
-    ok(res, { time, value });
+    ok(res, stmts.rtLatestOne.get() || null);
   } catch (e) {
     next500(res, e);
   }
 });
 
-// 最近 N 个实时点（可选，方便看历史曲线是否真落库）
+// 手动采集一个实时点并落库（需登录）
+// GET 是安全方法：浏览器预取 / 爬虫 / 多开终端都会触发，写操作放 GET 会产生脏数据
+app.post('/api/dashboard/realtime', authRequired, (req, res) => {
+  try {
+    ok(res, collectSample());
+  } catch (e) {
+    next500(res, e);
+  }
+});
+
+// 最近 N 个实时点（方便看历史曲线是否真落库）
 app.get('/api/dashboard/realtime/history', (req, res) => {
   try {
     const { limit } = schemas.realtimeHistoryQuery.parse(req.query);
@@ -336,7 +254,7 @@ app.get('/api/dashboard/map/districts', (req, res) => {
   }
 });
 
-// 修改单个区县指标（需登录，演示「后台改数 → 地图热力实时变化」）
+// 修改单个区县指标（需登录，演示「后台改数 → 地图热力 / GDP 折线自动变化」）
 app.put('/api/dashboard/map/districts/:name', authRequired, (req, res) => {
   try {
     const name = String(req.params.name);
@@ -358,7 +276,14 @@ app.put('/api/dashboard/map/districts/:name', authRequired, (req, res) => {
     const indexVal = body.index !== undefined ? body.index : row.index_val;
     const industry = body.industry !== undefined ? body.industry : JSON.parse(row.industry);
 
-    stmts.districtUpsert.run(name, gdp, population, indexVal, JSON.stringify(industry), now());
+    // 两处写入必须在同一事务里：区县指标 + 它当年的 GDP 明细
+    // 否则「区县表改了、年度明细没改」，两张图会自相矛盾
+    const latestYear = stmts.gdpLatestYear.get()?.year;
+    transaction(() => {
+      stmts.districtUpsert.run(name, gdp, population, indexVal, JSON.stringify(industry), now());
+      if (latestYear) stmts.gdpRecordUpsert.run(name, latestYear, gdp, now());
+    })();
+
     ok(res, toDistrict(stmts.districtFind.get(name)));
   } catch (e) {
     next500(res, e);

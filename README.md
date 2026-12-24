@@ -37,13 +37,13 @@
 | 分类 | 技术 |
 |---|---|
 | 框架 | Vue 3.5（`<script setup>` 组合式 API） |
-| 语言 | TypeScript 5.6（`vue-tsc` 严格类型检查） |
-| 构建 | Vite 5.4 + 按更新频率分档的 `manualChunks` 策略 |
-| 图表 | ECharts 5.5（按需引入，非全量打包） |
-| 状态 | Pinia 2.2 |
-| 路由 | Vue Router 4.4（hash 模式，兼容静态部署） |
+| 语言 | TypeScript 5.9（`vue-tsc` 严格类型检查） |
+| 构建 | Vite 7 + 按更新频率分档的 `manualChunks` 策略 |
+| 图表 | ECharts 6.1（按需引入，非全量打包） |
+| 状态 | Pinia 2.3 |
+| 路由 | Vue Router 4.6（hash 模式，兼容静态部署） |
 | 请求 | Axios 封装（拦截器统一鉴权 / 解包 / 异常映射） |
-| 规范 | ESLint 9 + Prettier + Vitest |
+| 规范 | ESLint 10 + Prettier + Vitest 4 |
 
 ### 后端 `server/`
 
@@ -107,7 +107,7 @@ smart-city-fullstack/
 
 ### 1. 安装依赖（一次装完前后端）
 
-> 环境要求：**Node.js 22.5 或更高**。后端已改用 Node 内置的 `node:sqlite`，不再依赖 `better-sqlite3`
+> 环境要求：**Node.js 22.12 或更高**（推荐 22.22+ / 24 / 26）。后端已改用 Node 内置的 `node:sqlite`，不再依赖 `better-sqlite3`
 > 这类原生模块，所以 `npm install` 不需要 node-gyp / Python / MSVC，Windows 上也不会再编译失败。
 
 ```powershell
@@ -246,6 +246,8 @@ GeoJSON 162 KB，做了三层处理：
 - GeoJSON 文件名做字符白名单（`[A-Za-z0-9_-]`），防路径穿越
 - CORS 默认仅放行本机 `localhost` / `127.0.0.1` 端口；生产用 `CORS_ORIGIN`（逗号分隔）配置精确白名单
 - 管理员初始密码支持 `ADMIN_PASSWORD` 环境变量覆盖；生产务必修改默认 `admin/123456` 与 `JWT_SECRET`
+- 依赖无已知漏洞（`npm audit` 0 条）：前端构建/测试工具链已升到修复版本（Vite 7、Vitest 4、ESLint 10、ECharts 6、Axios 1.23），
+  仍被旧版传递依赖拖累的 `minimatch` / `glob` / `editorconfig` 由根 `package.json` 的 `overrides` 统一锁到修复版本
 
 ---
 
@@ -306,7 +308,7 @@ push master / PR
 ```
 
 因为用了 npm workspaces，`npm ci` 在根执行，各命令带 `--workspace`，产物路径为 `web/dist`。
-CI 的 Node 版本固定为 **22**（后端用 Node 内置 `node:sqlite`，要求 Node ≥ 22.5）。
+CI 的 Node 版本固定为 **22**（后端用 Node 内置 `node:sqlite`，要求 Node ≥ 22.5；前端工具链 Vite 7 要求 ≥ 22.12）。
 
 > 若仓库名不叫 `smart-city-dashboard`，需要同步修改 `web/vite.config.ts` 里的 `base`：
 > `process.env.GITHUB_ACTIONS ? '/<你的仓库名>/' : '/'`

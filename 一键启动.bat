@@ -10,7 +10,7 @@ echo ============================================
 echo.
 
 rem ===== [0/2] Node version check =====
-rem Backend uses Node built-in node:sqlite (no better-sqlite3 native module), needs Node 22.5+
+rem Backend uses Node built-in node:sqlite (no better-sqlite3 native module), needs Node 22.12+
 where node >nul 2>nul
 if errorlevel 1 (
     echo [ERROR] Node.js not found. Please install Node 22 or later: https://nodejs.org
@@ -26,7 +26,7 @@ if not defined NODE_MAJOR set "NODE_MAJOR=0"
 
 if %NODE_MAJOR% LSS 22 (
     echo [ERROR] Node %NODE_VER% is too old.
-    echo         Backend uses built-in node:sqlite, needs Node 22.5 or later.
+    echo         Backend uses built-in node:sqlite, needs Node 22.12 or later.
     echo         Please install a newer Node from https://nodejs.org
     pause
     exit /b 1

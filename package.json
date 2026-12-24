@@ -23,7 +23,12 @@
   "devDependencies": {
     "concurrently": "^9.1.2"
   },
+  "overrides": {
+    "minimatch": "^11.0.22",
+    "glob": "^15.0.10",
+    "editorconfig": "^4.0.3"
+  },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12.0"
   }
 }

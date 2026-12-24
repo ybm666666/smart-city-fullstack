@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { rateLimit } = require('express-rate-limit');
 const swaggerUi = require('swagger-ui-express');
-const { db, stmts } = require('./db');
+const { db, stmts, transaction } = require('./db');
 const { seedAdmin, login, authRequired } = require('./auth');
 const { validate, schemas } = require('./validation');
 const { requestLogger } = require('./logger');
@@ -245,11 +245,10 @@ app.put('/api/dashboard/overview', authRequired, (req, res) => {
     const payload = parsed.data;
 
     // 先删后插必须在同一事务里，避免插入失败导致大屏配置被清空
-    const replaceOverview = db.transaction(() => {
+    transaction(() => {
       stmts.dashReplace.run();
       stmts.dashInsert.run(JSON.stringify(payload), now());
-    });
-    replaceOverview();
+    })();
     ok(res, { updated: true });
   } catch (e) {
     next500(res, e);

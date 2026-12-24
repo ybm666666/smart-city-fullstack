@@ -1,11 +1,15 @@
-const Database = require('better-sqlite3');
+// 用 Node 内置的 node:sqlite（DatabaseSync），不再依赖 better-sqlite3 这种原生模块：
+// 不需要 node-gyp / Python / MSVC 编译，Windows 上 npm install 不会再因为编译失败而中断。
+// 要求 Node >= 22.5（Node 22 里仍标记为 experimental，但不影响使用；Node 24+ 已转正）。
+const { DatabaseSync } = require('node:sqlite');
 const path = require('path');
 
 // 数据库文件默认落在 server/data.db；测试可通过 DB_FILE 指向临时文件，互不干扰
 const dbFile = process.env.DB_FILE || path.join(__dirname, 'data.db');
-const db = new Database(dbFile);
+const db = new DatabaseSync(dbFile);
 
-db.pragma('journal_mode = WAL');
+// 等价于 better-sqlite3 的 db.pragma('journal_mode = WAL')：DatabaseSync 没有 pragma 方法，直接 exec
+db.exec('PRAGMA journal_mode = WAL;');
 
 // 建表：记录表
 db.exec(`
@@ -202,4 +206,21 @@ const stmts = {
   `),
 };
 
-module.exports = { db, stmts };
+// node:sqlite 没有 better-sqlite3 的 db.transaction(fn)，这里补一个等价实现：
+// 用法与原来一致 —— const run = transaction(() => { ... }); run();
+// 出错自动回滚，避免「先删后插」中途失败把数据清空。
+function transaction(fn) {
+  return (...args) => {
+    db.exec('BEGIN');
+    try {
+      const result = fn(...args);
+      db.exec('COMMIT');
+      return result;
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  };
+}
+
+module.exports = { db, stmts, transaction };

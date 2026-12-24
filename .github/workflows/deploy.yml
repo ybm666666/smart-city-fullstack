@@ -6,7 +6,7 @@ name: CI & Deploy Web to GitHub Pages
 #
 # 说明：项目用 npm workspaces 管理 server / web 两个子包，
 # 因此 npm ci 必须在仓库根执行，各命令用 --workspace 指定子包。
-# Node 版本用 22：better-sqlite3@13 要求 Node >= 22。
+# Node 版本用 22：后端用 Node 内置 node:sqlite，需要 Node >= 22.5（setup-node 取 22 的最新版即可）。
 #
 # 触发条件：推送到 master 分支、PR、或在 Actions 页面手动触发。
 

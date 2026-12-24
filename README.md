@@ -7,9 +7,9 @@
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.6-3178c6">
   <img alt="Vite" src="https://img.shields.io/badge/Vite-5.4-646cff">
   <img alt="ECharts" src="https://img.shields.io/badge/ECharts-5.5-aa344d">
-  <img alt="Node" src="https://img.shields.io/badge/Node-%E2%89%A518-339933">
+  <img alt="Node" src="https://img.shields.io/badge/Node-%E2%89%A522-339933">
   <img alt="Express" src="https://img.shields.io/badge/Express-5.x-000000">
-  <img alt="SQLite" src="https://img.shields.io/badge/SQLite-better--sqlite3-003b57">
+  <img alt="SQLite" src="https://img.shields.io/badge/SQLite-node%3Asqlite-003b57">
 </p>
 
 ---
@@ -49,9 +49,9 @@
 
 | 分类 | 技术 |
 |---|---|
-| 运行时 | Node.js ≥ 18 |
+| 运行时 | Node.js ≥ 22.5（用内置 `node:sqlite`，无需编译原生模块） |
 | 框架 | Express 5 |
-| 数据库 | SQLite（better-sqlite3，同步 API + WAL 模式） |
+| 数据库 | SQLite（Node 内置 `node:sqlite`，同步 API + WAL 模式） |
 | 鉴权 | JWT（`jsonwebtoken`）+ bcrypt 密码哈希 |
 | 配置 | dotenv |
 | 跨域 | cors |
@@ -106,6 +106,9 @@ smart-city-fullstack/
 ## 快速开始
 
 ### 1. 安装依赖（一次装完前后端）
+
+> 环境要求：**Node.js 22.5 或更高**。后端已改用 Node 内置的 `node:sqlite`，不再依赖 `better-sqlite3`
+> 这类原生模块，所以 `npm install` 不需要 node-gyp / Python / MSVC，Windows 上也不会再编译失败。
 
 ```powershell
 cd D:\projects\smart-city-fullstack
@@ -298,12 +301,12 @@ Invoke-RestMethod -Method Put -Uri "http://localhost:3000/api/dashboard/map/dist
 ```
 push master / PR
    ├─ verify-web    : lint + web 单测 + vue-tsc 类型检查
-   ├─ verify-server : 后端接口测试（node:test + supertest，同时验证 better-sqlite3 在 CI 里能装好）
+   ├─ verify-server : 后端接口测试（node:test + supertest，验证后端接口与 node:sqlite 在 CI 里能正常跑）
    └─ build (needs 上面两个) → 部署 GitHub Pages（仅 push master 时）
 ```
 
 因为用了 npm workspaces，`npm ci` 在根执行，各命令带 `--workspace`，产物路径为 `web/dist`。
-CI 的 Node 版本固定为 **22**（`better-sqlite3@13` 要求 Node ≥ 22）。
+CI 的 Node 版本固定为 **22**（后端用 Node 内置 `node:sqlite`，要求 Node ≥ 22.5）。
 
 > 若仓库名不叫 `smart-city-dashboard`，需要同步修改 `web/vite.config.ts` 里的 `base`：
 > `process.env.GITHUB_ACTIONS ? '/<你的仓库名>/' : '/'`

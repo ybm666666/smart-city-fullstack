@@ -750,7 +750,7 @@ Invoke-RestMethod -Method Put -Uri "http://localhost:3000/api/dashboard/map/dist
 ## 附：技术实现要点
 
 - **框架**：Node.js + Express 5
-- **数据库**：better-sqlite3（同步 API，无回调嵌套）
+- **数据库**：Node 内置 `node:sqlite`（同步 API，无回调嵌套，无需编译原生模块）
 - **鉴权**：JWT（`jsonwebtoken`）+ bcrypt 密码哈希
 - **安全**：所有 SQL 使用预编译语句（`?` 占位符），防注入
 - **性能**：查询语句在启动时预编译复用

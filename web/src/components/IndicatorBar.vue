@@ -26,4 +26,15 @@ const { indicatorList } = storeToRefs(store)
   background: var(--color-surface-panel);
   border-top: 1px solid var(--color-blue-a30);
 }
+
+/* 手机 / 平板（流式布局，< 1280px）：底部指标栏改回正常文档流，
+   否则绝对定位会压在下面的图表上 */
+@media (max-width: 1279px) {
+  .footer {
+    position: static;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 15px 20px;
+  }
+}
 </style>

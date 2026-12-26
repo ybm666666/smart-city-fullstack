@@ -2,7 +2,7 @@
   "name": "smart-city-fullstack",
   "version": "1.0.0",
   "private": true,
-  "description": "智慧大屏全栈 · AI 数据可视化大屏 + Node.js/Express/SQLite 后端",
+  "description": "NL2Chart · 自然语言转图表配置的渲染引擎（Vue3 + TS + ECharts + Express/SQLite + LLM）",
   "workspaces": [
     "server",
     "web"

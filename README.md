@@ -14,6 +14,27 @@
 
 ---
 
+## 先看效果
+
+> 截图由 `npm run screenshots` 在**真实 Chromium** 里跑生产构建截取（脚本见 `scripts/screenshots.mjs`，Playwright E2E 用的同一个浏览器）。
+
+| 数据大屏（`/#/`） | AI 自然语言出图（`/#/ai`） |
+| --- | --- |
+| ![数据大屏](./docs/screenshots/dashboard.png) | ![AI 出图](./docs/screenshots/ai-chart.png) |
+| 六张图 + 四个指标卡，值是后端明细表 SQL 聚合现算的 | 一句话 → 配置 JSON → 校验 → 渲染；右侧可直接改标题 / 换类型 / 增删数据 |
+
+| 图表图库（`/#/gallery`） | 地图联动（`/#/map`） |
+| --- | --- |
+| ![图表图库](./docs/screenshots/gallery.png) | ![地图联动](./docs/screenshots/map.png) |
+
+**关于线上 Demo 的诚实说明**：GitHub Pages 是纯静态托管，没有 Node 进程，`web/.env.production` 里
+`VITE_USE_MOCK=true` / `VITE_USE_MOCK_LLM=true` 因此被强制打开 —— 线上那个链接里，大屏数据是**内置 Mock**，
+AI 出图是**本地关键词规则**，不是真模型。
+要让出图是真的，得自己起一个后端并把 `VITE_API_BASE_URL` 指过去，步骤见 [部署说明](#部署说明)。
+这是目前**唯一没做完**的一步（要有公网机器才能跑通）。
+
+---
+
 ## 这个项目是什么
 
 一个完整的全栈数据可视化系统，包含**大屏展示 + 接口服务 + 数据持久化 + 鉴权**四层。
@@ -92,15 +113,24 @@ smart-city-fullstack/
 │   ├── data.db               # 首次启动自动生成
 │   └── .env                  # 端口 / JWT 密钥
 │
+├── e2e/main-flows.spec.ts    # Playwright E2E：大屏首屏 / 地图联动 / AI 出图
+├── playwright.config.ts      # E2E 配置（build + preview，可复用系统 Chromium）
+├── scripts/screenshots.mjs   # 生成 README 截图（真实 Chromium）
+├── docs/screenshots/         # README 用的四张截图
+│
 └── web/                      # 前端
     ├── src/
-    │   ├── api/              # http 封装 + dashboard + llm + stream
-    │   ├── components/       # BaseChart / MapChart / ChartPanel ...
-    │   ├── views/            # DashboardView / MapView / ChartGalleryView / AiChatView
+    │   ├── api/              # http（含 ApiError）+ dashboard + llm + stream
+    │   ├── components/
+    │   │   └── ai/           # AiSessionSidebar / AiChatThread / AiChartPreview
+    │   ├── views/            # DashboardView / MapView / ChartGalleryView / AiChatView（装配层）
+    │   ├── stores/           # ai（多会话 / 出图 / 流式）
     │   ├── hooks/            # useEcharts / useMap
+    │   ├── utils/            # chartSchema / chartOps / chatSession / llmError ...
     │   ├── config/           # charts 配置 + mapData
     │   ├── mock/             # Mock 兜底数据
     │   └── types/            # 类型契约
+    ├── tests/                # Vitest 单测（93 条）
     ├── public/geojson/       # 地图静态兜底
     ├── vite.config.ts        # proxy / 分包 / base
     └── .env.local            # 本地联调开关
@@ -293,6 +323,36 @@ GeoJSON 162 KB，做了三层处理：
 
 ---
 
+### 7. AI 出图：不确定输入 → 确定性渲染
+
+这个项目里技术含量最高的一条链路，不是大屏本身，而是**把不可靠的模型输出变成可靠的页面**：
+
+```
+用户一句话
+  → extractJson        从脏文本里抠出 JSON（模型爱包一层 json 代码块、爱在前言后语里加解释）
+  → validateChartConfig 按图表类型深度校验（line/bar 要 xAxis+series；pie/funnel 要 data；
+                        gauge 要 value；radar 要 indicators……）
+  → 通过 → 渲染；不通过 → fallbackChartConfig 降级成一份合法默认图，页面绝不白屏
+  → 出错 → 按 errorCode 分类：可重试（限流/超时/上游 5xx）/ 不可重试（未配置 Key）
+```
+
+错误分类以前是拿正则去匹配错误文案（`/429|rate.?limit/`），文案一改就失效，属于典型的"猜"。
+现在改成**后端定义错误码、前端按码查表**：
+
+| errorCode | 场景 | 前端行为 |
+| --- | --- | --- |
+| `LLM_NOT_CONFIGURED` | 服务端没配 Key | 提示改配置，不给重试 |
+| `LLM_UNAUTHORIZED` | 上游 401/403（Key 失效） | 同上，不引导用户重试 |
+| `LLM_RATE_LIMIT` | 本服务限流（60s / 30 次） | 可重试 |
+| `LLM_TIMEOUT` / `LLM_UPSTREAM` | 上游超时 / 5xx | 可重试 |
+
+`describeLlmError()`（`web/src/utils/llmError.ts`）是唯一映射表：先看 `errorCode`，再看 HTTP 状态，
+最后才用文案兜底（兼容老接口）。流式 SSE 与普通请求走同一套分类，所以两条路的提示不会打架。
+这条链路的校验规则、错误映射、会话状态分别有 `chartSchema.spec.ts` / `llmError.spec.ts` /
+`aiStore.spec.ts` 背书，端到端由 `e2e/main-flows.spec.ts` 第 ③ 组覆盖。
+
+---
+
 ## 验证「数据真的来自后端」
 
 ```powershell
@@ -329,10 +389,35 @@ Invoke-RestMethod -Method Put -Uri "http://localhost:3000/api/dashboard/map/dist
 | `npm run build` | 前端类型检查 + 打包 |
 | `npm run typecheck` | `vue-tsc --noEmit` 纯类型检查 |
 | `npm run test` | 前端 Vitest 单测 + 后端接口测试（全量） |
-| `npm run test:web` | 只跑前端 Vitest 单测（60 个用例） |
-| `npm run test:server` | 只跑后端接口测试（35 个用例） |
+| `npm run test:web` | 只跑前端 Vitest 单测（93 个用例 / 10 个文件） |
+| `npm run test:server` | 只跑后端接口测试（37 个用例） |
+| `npm run test:e2e` | Playwright 端到端（生产构建 + preview，6 条主链路） |
+| `npm run test:e2e:ui` | 同上，开 Playwright UI 调试模式 |
+| `npm run screenshots` | 重新生成本文 README 用的四张截图（`docs/screenshots/`） |
 | `npm run lint` | ESLint 检查 |
 | `npm run docs:export` | 导出 `docs/openapi.json`（可导入 Postman / Apifox） |
+
+### E2E 跑的是什么
+
+`playwright.config.ts` 会先 `build` 再用 `vite preview` 起一个静态服务，所以测的是**产物**（分包、base、
+`.env.production` 都是线上口径），不是 dev server。`e2e/main-flows.spec.ts` 六条用例对应三条主链路：
+
+| 链路 | 验的是什么 |
+| --- | --- |
+| ① 大屏首屏 | 路由 → store → 接口/Mock → 六张图 + 指标卡落地，`canvas ≥ 6`，无错误态，无 `pageerror` |
+| ② 地图联动 | 切指标 → 点区县 → 右侧详情跟着变 |
+| ③ AI 出图 | 点示例 → 出图 → 预览渲染 → 展开配置 JSON；微调改标题后 JSON 同步；新建/切换会话不串味 |
+
+**没有装 Playwright 自带浏览器时**，可以复用系统 Chromium：
+
+```bash
+PW_CHROMIUM_PATH=/usr/bin/chromium npx playwright test    # 沙箱 / CI 常用
+npx playwright install chromium                           # 或者装一份自己的
+```
+
+> 这三条用例抓到过两个真实的 bug：`exampleGroups` 不是 `ref` 导致示例库从未渲染、
+> `ensureActive()` 返回原始对象导致预览区永远停在空态。两个都已修，并在
+> `web/tests/aiChatComponents.spec.ts` / `web/tests/aiStore.spec.ts` 里留了单测回归。
 
 ---
 
@@ -341,6 +426,21 @@ Invoke-RestMethod -Method Put -Uri "http://localhost:3000/api/dashboard/map/dist
 - **前端**：GitHub Pages / Vercel 静态部署，无后端时自动走 Mock
 - **后端**：需常驻 Node 环境，可部署到任意支持 Node 的平台
 - 注意：HTTPS 页面无法直连 `http://localhost:3000`（Mixed Content），线上要用真实后端域名
+
+### 让线上 AI 出图是真的（目前唯一没做完的一步）
+
+Pages 上只能放静态文件，所以要「真出图」，得把 `server/` 起在一台公网机器上：
+
+1. 部署 `server/`（Render / Railway / 自己的小服务器都行），启动命令 `npm --workspace server run start`，
+   环境变量至少给 `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL` / `JWT_SECRET`；
+   SQLite 文件挂在持久盘（`server/data.db`），否则每次重启数据回种子。
+2. 在 `web/.env.production` 里改指向：`VITE_API_BASE_URL=https://你的域名/api`，
+   并且把 `VITE_USE_MOCK`、`VITE_USE_MOCK_LLM` 改成 `false`（这两个 true 是"线上没有后端"时的兜底，留着就还是 Mock）。
+3. 重新 `npm run build` 并发布。前端 `useMockLlm()` 会先打 `/api/chat/status`，后端配了 Key 就自动走真模型；
+   没配也会自己退回 Mock，不会白屏。
+4. 跨域：`server/app.js` 的 `cors` 默认放开，如果收紧了记得把 Pages 域名加进白名单。
+
+> 没做完这件事的原因很实在：需要一个能长期在线的公网后端（账号 / 机器），不是本地能跑出来的。
 
 ### CI 流水线
 
@@ -370,8 +470,12 @@ CI 的 Node 版本固定为 **22**（后端用 Node 内置 `node:sqlite`，要�
 - [x] 大模型 Key 挪到服务端代理，前端不再内联 Key
 - [x] 实时接口读写分离 + 服务端定时采集器
 - [x] 补齐重庆 38 个区县数据，移除脚手架 `items` 模块
-- [ ] 后端托管到公网，让 Pages 线上真的连后端（现在线上仍走 Mock 兜底）
-- [ ] Playwright E2E（登录 + 地图主流程）
+- [x] Playwright E2E 三条主链路（大屏首屏 / 地图联动 / AI 出图，6 条用例）
+- [x] AI 错误分类从「正则匹配文案」改成「后端 errorCode + 前端映射表」
+- [x] `AiChatView` 拆成 会话栏 / 对话区 / 预览区 三个子组件（758 → 91 行的装配层）
+- [x] `useEcharts` 去掉 `Record<string, any>`，换成 ECharts `ComposeOption` 严格类型
+- [x] README 首屏 Demo 截图 + E2E 说明 + 部署说明
+- [ ] 后端托管到公网，让 Pages 线上真的连后端（现在线上仍走 Mock 兜底，步骤见「部署说明」）
 - [ ] Docker Compose 一键起前后端 + DB
 - [ ] 区县指标接入定时任务，替代手工 PUT
 - [ ] Tauri 打包成桌面 exe

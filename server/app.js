@@ -47,6 +47,11 @@ app.use(requestLogger());
 
 // ---------- 限流 ----------
 
+// 部署在 Render / Nginx 这类反向代理后面时，X-Forwarded-For 才是真实客户端 IP。
+// 不声明 trust proxy，express-rate-limit 会每条请求报 ERR_ERL_UNEXPECTED_X_FORWARDED_FOR，
+// 并且把所有人都算成代理的同一个 IP（限流形同虚设）。这里信任一层代理。
+app.set('trust proxy', 1);
+
 // 全局限流：单 IP 每分钟 300 次（防止脚本刷接口打满 SQLite）
 const globalLimiter = rateLimit({
   windowMs: 60 * 1000,

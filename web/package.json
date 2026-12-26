@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
+    "build:live": "vue-tsc --noEmit && vite build --mode livedemo",
     "preview": "vite preview",
     "analyze": "node scripts/analyze-dist.mjs",
     "test": "vitest run",

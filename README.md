@@ -434,20 +434,25 @@ npx playwright install chromium                           # 或者装一份自�
 - **后端**：需常驻 Node 环境，可部署到任意支持 Node 的平台
 - 注意：HTTPS 页面无法直连 `http://localhost:3000`（Mixed Content），线上要用真实后端域名
 
-### 让线上 AI 出图是真的（目前唯一没做完的一步）
+### 让线上 AI 出图是真的（已接公网后端）
 
-Pages 上只能放静态文件，所以要「真出图」，得把 `server/` 起在一台公网机器上：
+Pages 上只能放静态文件，所以「真出图」这件事靠一个跑在 Render 免费实例上的后端：
 
-1. 部署 `server/`（Render / Railway / 自己的小服务器都行），启动命令 `npm --workspace server run start`，
-   环境变量至少给 `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL` / `JWT_SECRET`；
-   SQLite 文件挂在持久盘（`server/data.db`），否则每次重启数据回种子。
-2. 在 `web/.env.production` 里改指向：`VITE_API_BASE_URL=https://你的域名/api`，
-   并且把 `VITE_USE_MOCK`、`VITE_USE_MOCK_LLM` 改成 `false`（这两个 true 是"线上没有后端"时的兜底，留着就还是 Mock）。
-3. 重新 `npm run build` 并发布。前端 `useMockLlm()` 会先打 `/api/chat/status`，后端配了 Key 就自动走真模型；
-   没配也会自己退回 Mock，不会白屏。
-4. 跨域：`server/app.js` 的 `cors` 默认放开，如果收紧了记得把 Pages 域名加进白名单。
+1. **后端已部署**：`https://nl2chart-api.onrender.com`（Render Public Git Repository，`master` 分支，
+   启动命令 `node --experimental-sqlite server/index.js`，Node 22.12.0，免费实例）。
+   - 健康检查：`GET /api/chat/status` → `{"available":true}` 表示 Key 已生效
+   - 免费实例 15 分钟无流量会休眠，冷启约 50 秒；没有持久盘，SQLite 每次重启回到种子数据
+2. **前端走两套构建**，互不污染：
+   - `npm run build`（默认，`.env.production`）：全 Mock，供 E2E 与"一定能打开的兜底版"使用
+   - `npm run build:live`（`--mode livedemo`，读 `web/.env.livedemo`）：大屏/地图/图库仍用 Mock（秒开、不依赖后端），
+     **只有 AI 出图指向公网后端**。CI 部署 Pages 用的就是这一套
+3. **Key 只在服务端**：Render 环境变量里的 `LLM_API_KEY`。没配（或服务在休眠）时，
+   前端 `useMockLlm()` 探测 `/api/chat/status` 拿到 `available:false`，会自动退回内置关键词 Mock —— 页面不会白屏。
+4. **跨域**：`CORS_ORIGIN=https://ybm666666.github.io`，只放行 Pages 这一个来源。
 
-> 没做完这件事的原因很实在：需要一个能长期在线的公网后端（账号 / 机器），不是本地能跑出来的。
+> 为什么只让 AI 联网、数据仍走 Mock：面试官第一次打开链接时后端很可能在睡觉，
+> 冷启 50 秒会白屏；把数据留在本地，最坏情况也只是"AI 面板退化成本地出图"。
+
 
 ### CI 流水线
 
@@ -486,7 +491,8 @@ CI 的 Node 版本固定为 **22**（后端用 Node 内置 `node:sqlite`，要�
 - [x] `AiChatView` 拆成 会话栏 / 对话区 / 预览区 三个子组件（758 → 91 行的装配层）
 - [x] `useEcharts` 去掉 `Record<string, any>`，换成 ECharts `ComposeOption` 严格类型
 - [x] README 首屏 Demo 截图 + E2E 说明 + 部署说明
-- [ ] 后端托管到公网，让 Pages 线上真的连后端（现在线上仍走 Mock 兜底，步骤见「部署说明」）
+- [x] 后端托管到公网 Render（`nl2chart-api.onrender.com`），Pages 的「AI 出图」走真实大模型
+- [x] 反向代理下声明 `trust proxy`，修 express-rate-limit 的 `ERR_ERL_UNEXPECTED_X_FORWARDED_FOR`
 - [ ] Docker Compose 一键起前后端 + DB
 - [ ] 区县指标接入定时任务，替代手工 PUT
 - [ ] Tauri 打包成桌面 exe

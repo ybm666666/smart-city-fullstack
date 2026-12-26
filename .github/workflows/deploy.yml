@@ -92,8 +92,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # 线上用 livedemo 模式构建：大屏数据走 Mock，AI 出图走公网后端（见 web/.env.livedemo）
       - name: Build
-        run: npm --workspace web run build
+        run: npm --workspace web run build:live
 
       # 体积预算（首屏 ≤ 75 KB / 单块 ≤ 170 KB gzip）在 analyze-dist.mjs 里，超标 exit 1
       - name: Analyze bundle size

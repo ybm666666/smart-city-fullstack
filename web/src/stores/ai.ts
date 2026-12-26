@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { generateChartConfig, useMockLlm } from '@/api/llm'
 import { streamAssistantReply } from '@/api/stream'
 import { fallbackChartConfig, validateChartConfig } from '@/utils/chartSchema'
+import { describeLlmError } from '@/utils/llmError'
 import { applyRefine, describeRefine, type RefineAction } from '@/utils/chartOps'
 import {
   MAX_SESSIONS,
@@ -21,32 +22,6 @@ import type { ChartConfig, ChatSession, ChartType, ChatMessage, ExampleGroup } f
 
 // Day9：多轮对话只保留最近 N 条，控制上下文长度与 token 消耗
 const HISTORY_LIMIT = 12
-
-/** Day10：把底层异常翻译成「用户看得懂 + 知道该不该重试」的提示 */
-function describeError(e: unknown): { message: string; retryable: boolean } {
-  const raw = e instanceof Error ? e.message : String(e ?? '未知错误')
-  const text = raw.toLowerCase()
-
-  if (/401|403|unauthorized|invalid.*key|api.?key/.test(text)) {
-    return { message: 'API Key 无效或权限不足，请检查 .env.local 配置', retryable: false }
-  }
-  if (/429|rate.?limit|too many/.test(text)) {
-    return { message: '请求过于频繁（限流），稍后再试', retryable: true }
-  }
-  if (/timeout|etimedout|aborted/.test(text)) {
-    return { message: '请求超时，网络或模型响应较慢', retryable: true }
-  }
-  if (/network|failed to fetch|load failed|econnrefused/.test(text)) {
-    return { message: '网络异常，无法连接模型服务', retryable: true }
-  }
-  if (/50\d|server error|bad gateway/.test(text)) {
-    return { message: '模型服务异常，请稍后重试', retryable: true }
-  }
-  if (/配置不合法|json|parse/.test(text)) {
-    return { message: '模型返回的图表配置不合法，已切换为默认图表', retryable: true }
-  }
-  return { message: raw || '出图失败', retryable: true }
-}
 
 /**
  * Day8 / Day9 / Day10：AI 出图状态
@@ -85,18 +60,26 @@ export const useAiStore = defineStore('ai', () => {
   const sessionList = computed(() => sortSessions(sessions.value))
 
   // Day10：示例库按「看什么」分组，降低体验门槛
-  const exampleGroups: ExampleGroup[] = [
+  // 注意必须是 ref：storeToRefs 只会透出 ref / reactive，普通数组会让视图拿到 undefined
+  // （以前示例库在页面上根本不显示，E2E 才发现的）
+  const exampleGroups = ref<ExampleGroup[]>([
     { name: '趋势', items: ['用折线图看近半年 GDP 趋势', '用折线图看近 12 个月客流量变化'] },
     { name: '构成', items: ['用饼图展示产业结构占比', '用漏斗图看政务办件转化流程'] },
     { name: '对比', items: ['用柱状图对比各区县数据', '用散点图看人口与 GDP 的相关性'] },
     { name: '评价', items: ['用雷达图评估城市综合能力', '用仪表盘展示智慧城市覆盖率'] }
-  ]
+  ])
   // 兼容 Day8/Day9 的扁平示例用法
-  const examples = computed(() => exampleGroups.flatMap((g) => g.items))
+  const examples = computed(() => exampleGroups.value.flatMap((g) => g.items))
 
   // ---------- 会话管理 ----------
 
-  /** 保证至少存在一个会话 */
+  /**
+   * 保证至少存在一个会话
+   *
+   * 必须返回 sessions 里的那个「响应式代理」，不能返回刚 createSession() 出来的原始对象：
+   * 往原始对象上写 chartConfig 不会触发依赖更新，视图里的 chartConfig 计算属性会一直缓存 null
+   * （表现就是出了图但预览区停在空态，E2E 才发现的）。
+   */
   function ensureActive() {
     if (activeSession.value) {
       if (activeId.value !== activeSession.value.id) activeId.value = activeSession.value.id
@@ -105,7 +88,7 @@ export const useAiStore = defineStore('ai', () => {
     const s = createSession()
     sessions.value = [s]
     activeId.value = s.id
-    return s
+    return sessions.value[0]
   }
 
   function resetTransient() {
@@ -189,7 +172,7 @@ export const useAiStore = defineStore('ai', () => {
       // Day11：图表就绪后，立即以流式方式输出文字说明
       await streamExplain(session, content, cfg)
     } catch (e) {
-      const { message, retryable } = describeError(e)
+      const { message, retryable } = describeLlmError(e)
       error.value = message
       canRetry.value = retryable
       // 降级兜底：非法配置不崩页
@@ -237,7 +220,7 @@ export const useAiStore = defineStore('ai', () => {
         target.interrupted = true
         if (!target.content) target.content = '_已中断生成_'
       } else {
-        const { message } = describeError(e)
+        const { message } = describeLlmError(e)
         error.value = message
         if (!target.content) target.content = `说明生成失败：${message}`
       }

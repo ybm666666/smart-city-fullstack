@@ -31,11 +31,18 @@ export default defineConfig({
     }
   },
   webServer: {
-    // 用生产构建跑：分包、base、.env.production（线上强制 Mock）都按线上口径来
+    // 用生产构建跑：分包、base、.env.production（线上强制 Mock）都按线上口径来。
+    // --host 127.0.0.1 不能省：vite preview 默认 host=localhost，而 CI runner 的 /etc/hosts
+    // 同时有 127.0.0.1 与 ::1 的 localhost，Node 会优先解析到 ::1，server 就只监听 [::1]；
+    // 此处 url 探测的却是 127.0.0.1，于是永远连不上，一直等到 180s 超时（run #11 的真实失败）。
     command:
-      'npm run build --workspace web && npm run preview --workspace web -- --port 4173 --strictPort',
+      'npm run build --workspace web && npm run preview --workspace web -- --host 127.0.0.1 --port 4173 --strictPort',
     url: 'http://127.0.0.1:4173',
     reuseExistingServer: !process.env.CI,
-    timeout: 180_000
+    timeout: 180_000,
+    // 默认不转发子进程 stdout，超时日志里只剩一行「Timed out waiting」看不到卡在哪；
+    // 显式 pipe，让 build / preview 的输出留在 CI 日志里。
+    stdout: 'pipe',
+    stderr: 'pipe'
   }
 })

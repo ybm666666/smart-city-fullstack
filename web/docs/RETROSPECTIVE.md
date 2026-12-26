@@ -135,6 +135,13 @@ vendor             1.28 kB │ gzip:   0.73 kB
 首屏只剩 `index` + `vue` + `vue-libs` 三个 JS，合计 gzip 40.62 kB。`echarts`、`axios` 都随路由按需加载。
 
 > ★ = 出现在 `index.html` 的预加载列表里。
+>
+> **⚠️ 这两张表是 Day 14 的历史快照，不是当前数字。** Day 15 实测（ECharts 6.1 / Vite 7.3）：
+> 首屏关键 JS 4 个文件（多了 `http`/axios 23.31 kB），合计 **gzip 69.30 kB / 原始 177.05 kB**；
+> `echarts` 块 gzip **165.49 kB**。原因：`App.vue` 启动时探测 `/api/chat/status` 静态 import 了
+> `@/api/llm`，axios 因此进入入口依赖图；另有依赖升级与入口自身代码增长。
+> 大屏首屏本来就要用 axios 取数，摘出预加载只会把请求推后，所以选择**把数字改对**而不是把数字改小。
+> 现行预算：首屏 ≤ 75 KB、单块 ≤ 170 KB，`npm run analyze` 超标即非零退出，CI 已接入。
 
 ---
 
@@ -150,7 +157,7 @@ npm run build && npm run analyze
 
 1. 读 `dist` 全部资源，输出**原始体积 + 真实 gzip 体积**，按体积降序；
 2. 解析 `index.html` 的 `src` / `modulepreload`，标出**首屏关键 JS** 并汇总；
-3. 单块 gzip 超过预算（默认 160 KB）时明确告警，非零退出便于接入 CI。
+3. 首屏合计（≤ 75 KB）与单块（≤ 170 KB）两个 gzip 预算，超标时打印明细并以非零退出码结束，CI 里真能拦住（Day 15 才补上退出码，此前只打印 ⚠）。
 
 **为什么不用现成的 `rollup-plugin-visualizer`**：它产出的是交互式 HTML 报告，体积趋势要人去看图；而收尾阶段真正需要的是**能在 CI 里断言的数字**。22 行 gzip 逻辑换一个可回归的基线，比多装一个依赖划算。
 

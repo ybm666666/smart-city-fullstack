@@ -355,7 +355,7 @@ npm run build && npm run analyze
 
 1. 全部资源的**原始体积 + 真实 gzip 体积**，按体积降序；
 2. 解析 `index.html` 的 `src` / `modulepreload`，标出**首屏关键 JS** 并汇总；
-3. 单块 gzip 超过预算（默认 160 KB）时明确告警。
+3. 首屏 gzip 合计 / 单块 gzip 各自设预算（75 KB / 170 KB），超了打印明细并**非零退出**，可被 CI 拦住（见上面「体积预算」一节）。
 
 没有用 `rollup-plugin-visualizer`：它给的是交互式 HTML，体积趋势要人去看图；
 收尾阶段更需要**能在 CI 里断言的数字**。二十几行 gzip 逻辑换一个可回归基线，比多装一个依赖划算。
@@ -384,11 +384,51 @@ dist/assets/vendor-*.js              1.28 kB │ gzip:   0.73 kB
 ✓ built in 7.22s，无 chunk 体积告警
 ```
 
-★ = 出现在 `index.html` 预加载列表里。首屏只剩 `index` + `vue` + `vue-libs` 三个 JS，
+★ = 出现在 `index.html` 预加载列表里。**Day 14 当时**首屏是 `index` + `vue` + `vue-libs` 三个 JS，
 `echarts` 与 `axios` 都随路由按需加载。
 
 变化来自两处：`vue-libs` 独立后首屏不再为 router/pinia 付整块代价；
 `http`（axios）独立后首屏完全不加载它。
+
+> ⚠️ **上面的 40.62 kB 是 Day 14 的历史实测，不是现在的数字。** 现在的实测见下一节。
+
+### 5. 现状校准（Day 15 实测，`npm run analyze`）
+
+文档不能停在 Day 14。现在（ECharts 6.1 / Vite 7.3）的真实输出是：
+
+```
+首屏关键 JS（★ 标记）：4 个文件
+  原始 177.05 KB / gzip 69.30 KB
+  明细: index-CFgMqsVO.js, vue-DyghF2gW.js, vue-libs-LtoMGYE7.js, http-BrfahQPH.js
+
+assets/echarts-wQrlB5hM.js    486.02K   165.49K     ← 不进首屏
+assets/echarts-zrender-*.js   182.25K    60.38K     ← 不进首屏
+```
+
+首屏从 40.62 kB 涨到 **69.30 kB**（+28.68 kB），涨的是这三块：
+
+| 来源 | 增量（gzip） | 说明 |
+| --- | --- | --- |
+| `http`（axios）重新进入首屏 | +23.31 kB | `App.vue` 启动时要问一次 `/api/chat/status` 判断走不走 Mock，它静态 import 了 `@/api/llm` → 滚进入口依赖图，于是进预加载 |
+| 依赖升级（vue / router / pinia / vite 7 / echarts 6.1） | 约 +3 kB | `vue` 27.03 → 28.53 kB；`vue-libs` 11.82 → 11.52 kB |
+| 入口自身代码 | 约 +2 kB | `ApiError`、启动探测等 |
+
+**为什么不把 `http` 摘回去**：大屏首屏本来就要用 axios 拿数据，摘出预加载只会把请求推后一个
+「先渲染骨架、再发请求」的水瀑布，数字好看、体验更差。**所以这里选择把数字改对，而不是把数字改小。**
+
+### 6. 体积预算（CI 会拦）
+
+`scripts/analyze-dist.mjs` 现在有两个会**非零退出**的预算：
+
+| 预算 | 上限 | 当前 | 超了怎么办 |
+| --- | --- | --- | --- |
+| 首屏关键 JS 合计 gzip | 75 KB | 69.30 KB | 优化，或在 RETROSPECTIVE 说明后上调 |
+| 任意单个分块 gzip | 170 KB | 165.49 KB（echarts） | 同上 |
+
+> 单块上限从 160 调到 170 的原因：ECharts 5.5 → 6.1 后那一个懒加载块从 154.61 KB 涨到
+> 165.49 KB（按需注册的 8 类图表 + 组件，没进首屏）。实测后才调的，并把首屏预算补上 ——
+> 原来的 160 KB 只打印 ⚠ 不退出码，等于没有预算。现在 `.github/workflows/deploy.yml`
+> 的 build job 会跑 `npm run analyze`，超了直接红。
 
 ### 4. 双平台部署
 

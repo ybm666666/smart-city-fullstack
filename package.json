@@ -13,6 +13,7 @@
     "dev:web": "npm --workspace web run dev",
     "start": "npm --workspace server run start",
     "build": "npm --workspace web run build",
+    "analyze": "npm --workspace web run analyze",
     "typecheck": "npm --workspace web exec vue-tsc -- --noEmit",
     "test": "npm --workspace web run test && npm --workspace server run test",
     "test:e2e": "playwright test",

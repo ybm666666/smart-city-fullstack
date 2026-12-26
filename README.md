@@ -4,9 +4,9 @@
 
 <p>
   <img alt="Vue" src="https://img.shields.io/badge/Vue-3.5-42b883">
-  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.6-3178c6">
-  <img alt="Vite" src="https://img.shields.io/badge/Vite-5.4-646cff">
-  <img alt="ECharts" src="https://img.shields.io/badge/ECharts-5.5-aa344d">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.9-3178c6">
+  <img alt="Vite" src="https://img.shields.io/badge/Vite-7.3-646cff">
+  <img alt="ECharts" src="https://img.shields.io/badge/ECharts-6.1-aa344d">
   <img alt="Node" src="https://img.shields.io/badge/Node-%E2%89%A522-339933">
   <img alt="Express" src="https://img.shields.io/badge/Express-5.x-000000">
   <img alt="SQLite" src="https://img.shields.io/badge/SQLite-node%3Asqlite-003b57">
@@ -81,7 +81,7 @@ AI 出图是**本地关键词规则**，不是真模型。
 | 校验 | zod（登录 / 对话 / 区县参数统一校验） |
 | 限流 | express-rate-limit（全局 300 次/分，登录 20 次/15 分） |
 | 文档 | swagger-ui-express（`/api-docs` 可交互接口文档） |
-| 测试 | node:test + supertest（35 个接口用例） |
+| 测试 | node:test + supertest（37 个接口用例） |
 
 ---
 
@@ -275,6 +275,12 @@ GeoJSON 162 KB，做了三层处理：
 - **传输**：`Cache-Control: public, max-age=3600`
 - **前端**：`sessionStorage` 缓存 + `echarts.registerMap` 幂等注册（并发安全）
 
+**构建体积（`npm run analyze` 实测，不是旧文档里的数）**：首屏关键 JS 4 个文件
+（`index` + `vue` + `vue-libs` + `http`），gzip **69.30 KB**；`echarts` 分块 gzip 165.49 KB，
+懒加载、不进首屏。预算写死在 `web/scripts/analyze-dist.mjs`：首屏 ≤ 75 KB、单块 ≤ 170 KB，
+超了非零退出，CI 的 build job 会跑它。
+（`web/README.md` 里 Day 14 的 40.62 KB 是历史快照，旁边已标注「不是当前数字」，别再照抄。）
+
 ### 4. 数据库细节
 
 - 表名避开关键字：综合指数列名用 `index_val`，接口层映射回 `index`
@@ -394,6 +400,7 @@ Invoke-RestMethod -Method Put -Uri "http://localhost:3000/api/dashboard/map/dist
 | `npm run test:e2e` | Playwright 端到端（生产构建 + preview，6 条主链路） |
 | `npm run test:e2e:ui` | 同上，开 Playwright UI 调试模式 |
 | `npm run screenshots` | 重新生成本文 README 用的四张截图（`docs/screenshots/`） |
+| `npm run analyze` | 构建立即看体积：首屏 / 单块 gzip 预算检查，超标非零退出 |
 | `npm run lint` | ESLint 检查 |
 | `npm run docs:export` | 导出 `docs/openapi.json`（可导入 Postman / Apifox） |
 
@@ -448,10 +455,14 @@ Pages 上只能放静态文件，所以要「真出图」，得把 `server/` 起
 
 ```
 push master / PR
-   ├─ verify-web    : lint + web 单测 + vue-tsc 类型检查
-   ├─ verify-server : 后端接口测试（node:test + supertest，验证后端接口与 node:sqlite 在 CI 里能正常跑）
-   └─ build (needs 上面两个) → 部署 GitHub Pages（仅 push master 时）
+   ├─ verify-web    : lint + web 单测（93）+ vue-tsc 类型检查
+   ├─ verify-server : 后端接口测试（node:test + supertest，37 条；验证接口与 node:sqlite 在 CI 里能跑）
+   ├─ e2e           : npx playwright install --with-deps chromium → npm run test:e2e（6 条主链路）
+   ├─ build         : 构建 → npm run analyze（首屏 ≤ 75 KB / 单块 ≤ 170 KB gzip，超标 exit 1）
+   └─ deploy        : needs [build, e2e] → 部署 GitHub Pages（仅 push master 时）
 ```
+
+任何一个 job 红了都不部署：单测、E2E、体积预算三道闸都在 `deploy` 的上游。
 
 因为用了 npm workspaces，`npm ci` 在根执行，各命令带 `--workspace`，产物路径为 `web/dist`。
 CI 的 Node 版本固定为 **22**（后端用 Node 内置 `node:sqlite`，要求 Node ≥ 22.5；前端工具链 Vite 7 要求 ≥ 22.12）。

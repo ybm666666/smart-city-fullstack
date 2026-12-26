@@ -5,6 +5,27 @@ import axios, {
 } from 'axios'
 import { showToast } from '@/utils/toast'
 
+/**
+ * 统一的请求错误对象。
+ *
+ * 以前所有失败都被压成 `new Error(中文文案)`，调用方想知道「这是限流还是 Key 过期」
+ * 只能拿文案去正则匹配 —— 文案改一个字，错误分类就悄悄失效。
+ * 现在把 status 和后端的 errorCode 一起挂到错误对象上，调用方按 code 分支即可。
+ */
+export class ApiError extends Error {
+  /** HTTP 状态码（业务失败时为响应体里的 code） */
+  readonly status?: number
+  /** 后端给出的稳定错误码，如 LLM_RATE_LIMIT */
+  readonly errorCode?: string
+
+  constructor(message: string, options: { status?: number; errorCode?: string } = {}) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = options.status
+    this.errorCode = options.errorCode
+  }
+}
+
 // 统一的 axios 实例（对应简历：封装 Axios 拦截器统一处理鉴权/异常）
 const service: AxiosInstance = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
@@ -37,14 +58,21 @@ service.interceptors.response.use(
       // 后端统一用 msg 字段；兼容个别外部接口用 message
       const message = res.msg || res.message || '请求失败'
       notify(response.config, message)
-      return Promise.reject(new Error(message))
+      return Promise.reject(
+        new ApiError(message, {
+          status: typeof res.code === 'number' ? res.code : undefined,
+          errorCode: typeof res.errorCode === 'string' ? res.errorCode : undefined
+        })
+      )
     }
     return res
   },
   (error) => {
     const status = error?.response?.status
     // 优先用后端返回的业务提示（如 401 账号或密码错误 / 400 参数校验失败）
-    const serverMsg = error?.response?.data?.msg
+    const data = error?.response?.data
+    const serverMsg = data?.msg
+    const errorCode = typeof data?.errorCode === 'string' ? data.errorCode : undefined
     const message =
       serverMsg ||
       (status === 401 ? '登录已过期，请重新登录'
@@ -55,7 +83,7 @@ service.interceptors.response.use(
       : error.code === 'ECONNABORTED' ? '请求超时，请稍后重试'
       : error.message || '网络异常')
     notify(error?.config, message)
-    return Promise.reject(new Error(message))
+    return Promise.reject(new ApiError(message, { status, errorCode }))
   }
 )
 

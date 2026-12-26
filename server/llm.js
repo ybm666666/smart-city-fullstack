@@ -33,7 +33,16 @@ function llmConfig() {
 }
 
 const ok = (res, data, msg = 'success') => res.json({ code: 0, msg, data });
-const error = (res, status, msg) => res.status(status).json({ code: status, msg, data: null });
+
+/**
+ * 错误响应统一带一个稳定的机器码 errorCode。
+ *
+ * 前端以前靠正则去猜 `msg` 里的中文/英文关键词来决定「要不要给重试按钮」——
+ * 文案一改（哪怕只是加个标点）分类就失效，而且换个语言直接归零。
+ * 现在分类契约由后端给出：前端只认 errorCode，msg 只负责给人看。
+ */
+const error = (res, status, msg, errorCode) =>
+  res.status(status).json({ code: status, msg, errorCode: errorCode || null, data: null });
 
 const router = express.Router();
 
@@ -46,7 +55,9 @@ router.get('/chat/status', (req, res) => {
 // 非流式对话：透传 messages / tools / tool_choice，回复收敛成 { content, toolArguments }
 router.post('/chat', validate(schemas.chat), async (req, res) => {
   const cfg = llmConfig();
-  if (!cfg.available) return error(res, 503, '服务端未配置大模型（请在后端 .env 设置 LLM_API_KEY）');
+  if (!cfg.available) {
+    return error(res, 503, '服务端未配置大模型（请在后端 .env 设置 LLM_API_KEY）', 'LLM_NOT_CONFIGURED');
+  }
 
   const { messages, tools, toolChoice } = req.body;
   const body = { model: cfg.model, messages };
@@ -70,7 +81,9 @@ router.post('/chat', validate(schemas.chat), async (req, res) => {
       const detail = await upstream.text().catch(() => '');
       // 上游报错只记服务端日志，不回给浏览器（可能含账号/额度信息）
       console.error('[llm] upstream error', upstream.status, detail.slice(0, 300));
-      return error(res, 502, '模型服务返回异常，请稍后重试');
+      // 上游 401/403 = 我们自己的 Key 失效或没额度，归到「配置问题」，别让用户白点重试
+      const code = upstream.status === 401 || upstream.status === 403 ? 'LLM_UNAUTHORIZED' : 'LLM_UPSTREAM';
+      return error(res, 502, '模型服务返回异常，请稍后重试', code);
     }
 
     const data = await upstream.json();
@@ -83,14 +96,21 @@ router.post('/chat', validate(schemas.chat), async (req, res) => {
   } catch (e) {
     const timedOut = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
     console.error('[llm] request failed', e && e.message);
-    return error(res, timedOut ? 504 : 502, timedOut ? '模型响应超时，请稍后重试' : '无法连接模型服务');
+    return error(
+      res,
+      timedOut ? 504 : 502,
+      timedOut ? '模型响应超时，请稍后重试' : '无法连接模型服务',
+      timedOut ? 'LLM_TIMEOUT' : 'LLM_UPSTREAM'
+    );
   }
 });
 
 // 流式对话：把上游 SSE 原样转发（浏览器用 fetch + ReadableStream 逐块读取）
 router.post('/chat/stream', validate(schemas.chat), async (req, res) => {
   const cfg = llmConfig();
-  if (!cfg.available) return error(res, 503, '服务端未配置大模型（请在后端 .env 设置 LLM_API_KEY）');
+  if (!cfg.available) {
+    return error(res, 503, '服务端未配置大模型（请在后端 .env 设置 LLM_API_KEY）', 'LLM_NOT_CONFIGURED');
+  }
 
   const { messages } = req.body;
 
@@ -108,7 +128,8 @@ router.post('/chat/stream', validate(schemas.chat), async (req, res) => {
     if (!upstream.ok || !upstream.body) {
       const detail = await upstream.text().catch(() => '');
       console.error('[llm] stream upstream error', upstream.status, detail.slice(0, 300));
-      return error(res, 502, '模型服务返回异常，请稍后重试');
+      const code = upstream.status === 401 || upstream.status === 403 ? 'LLM_UNAUTHORIZED' : 'LLM_UPSTREAM';
+      return error(res, 502, '模型服务返回异常，请稍后重试', code);
     }
 
     res.set({
@@ -139,7 +160,7 @@ router.post('/chat/stream', validate(schemas.chat), async (req, res) => {
     res.end();
   } catch (e) {
     console.error('[llm] stream failed', e && e.message);
-    if (!res.headersSent) return error(res, 502, '无法连接模型服务');
+    if (!res.headersSent) return error(res, 502, '无法连接模型服务', 'LLM_UPSTREAM');
     res.end();
   }
 });

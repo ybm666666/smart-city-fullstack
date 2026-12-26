@@ -310,6 +310,12 @@ describe('大模型代理（Key 不出服务端）', () => {
         lastUpstreamBody = JSON.parse(raw || '{}');
         const auth2 = req.headers.authorization;
 
+        // 用特定模型名模拟「上游 Key 失效」：返回 401，验证 errorCode 归类
+        if (lastUpstreamBody.model === 'trigger-401') {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ error: { message: 'invalid api key' } }));
+        }
+
         if (req.url === '/v1/chat/completions' && lastUpstreamBody.stream) {
           res.writeHead(200, { 'Content-Type': 'text/event-stream' });
           res.write('data: {"choices":[{"delta":{"content":"你好"}}]}\n\n');
@@ -361,6 +367,8 @@ describe('大模型代理（Key 不出服务端）', () => {
       .send({ messages: [{ role: 'user', content: 'hi' }] });
     assert.equal(res.status, 503);
     assert.equal(res.body.code, 503);
+    // 错误码是前端「要不要给重试按钮」的分类依据，必须稳定返回
+    assert.equal(res.body.errorCode, 'LLM_NOT_CONFIGURED');
   });
 
   it('messages 为空 / 结构不合法返回 400', async () => {
@@ -440,5 +448,31 @@ describe('大模型代理（Key 不出服务端）', () => {
       .send({ messages: [{ role: 'user', content: 'hi' }] });
     assert.equal(res.status, 502);
     assert.equal(res.body.msg, '无法连接模型服务');
+    assert.equal(res.body.errorCode, 'LLM_UPSTREAM');
+  });
+
+  it('上游 Key 失效（401）→ 502 但 errorCode=LLM_UNAUTHORIZED（前端据此不再给重试）', async () => {
+    process.env.LLM_API_KEY = 'sk-test-key-not-real';
+    process.env.LLM_BASE_URL = baseUrl;
+    process.env.LLM_MODEL = 'trigger-401';
+
+    const res = await request(app)
+      .post('/api/chat')
+      .send({ messages: [{ role: 'user', content: 'hi' }] });
+    assert.equal(res.status, 502);
+    assert.equal(res.body.errorCode, 'LLM_UNAUTHORIZED');
+    // 上游原文（可能含账号/额度信息）不能透给浏览器
+    assert.equal(JSON.stringify(res.body).includes('invalid api key'), false);
+
+    delete process.env.LLM_MODEL;
+  });
+
+  it('流式接口未配置 Key 同样带 LLM_NOT_CONFIGURED', async () => {
+    delete process.env.LLM_API_KEY;
+    const res = await request(app)
+      .post('/api/chat/stream')
+      .send({ messages: [{ role: 'user', content: 'hi' }] });
+    assert.equal(res.status, 503);
+    assert.equal(res.body.errorCode, 'LLM_NOT_CONFIGURED');
   });
 });

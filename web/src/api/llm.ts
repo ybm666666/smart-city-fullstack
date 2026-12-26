@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import type { ChartConfig, ChatMessage } from '@/types'
-import { get, post } from './http'
+import { ApiError, get, post } from './http'
 import { mockChartFromPrompt, mockRefine } from '@/mock/llm'
 
 /**
@@ -222,8 +222,20 @@ export async function chatStream(
   })
 
   if (!res.ok || !res.body) {
+    // 流式走原生 fetch，拿不到 axios 拦截器那套解包；这里按状态码补出同样的 errorCode，
+    // 保证「可重试 / 不可重试」的分类逻辑对 SSE 和普通请求是一致的。
     const msg = res.status === 503 ? '服务端未配置大模型（缺少 LLM_API_KEY）' : `模型服务异常（${res.status}）`
-    throw new Error(msg)
+    throw new ApiError(msg, {
+      status: res.status,
+      errorCode:
+        res.status === 503
+          ? 'LLM_NOT_CONFIGURED'
+          : res.status === 429
+            ? 'LLM_RATE_LIMIT'
+            : res.status === 401 || res.status === 403
+              ? 'LLM_UNAUTHORIZED'
+              : 'LLM_UPSTREAM'
+    })
   }
 
   const reader = res.body.getReader()

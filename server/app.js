@@ -65,7 +65,7 @@ const loginLimiter = rateLimit({
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   skip: () => process.env.NODE_ENV === 'test' || process.env.DISABLE_RATE_LIMIT === 'true',
-  message: { code: 429, msg: '登录尝试过于频繁，请 15 分钟后再试', data: null }
+  message: { code: 429, msg: '登录尝试过于频繁，请 15 分钟后再试', errorCode: 'RATE_LIMITED', data: null }
 });
 
 // 大模型限流：单 IP 每分钟 30 次。Key 在服务端，被刷等于刷的是自己的账单
@@ -75,7 +75,7 @@ const chatLimiter = rateLimit({
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   skip: () => process.env.NODE_ENV === 'test' || process.env.DISABLE_RATE_LIMIT === 'true',
-  message: { code: 429, msg: '对话请求过于频繁，请稍后再试', data: null }
+  message: { code: 429, msg: '对话请求过于频繁，请稍后再试', errorCode: 'LLM_RATE_LIMIT', data: null }
 });
 
 app.use('/api', globalLimiter);

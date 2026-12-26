@@ -1,6 +1,8 @@
-# 智慧大屏全栈（smart-city-fullstack）
+# NL2Chart — 自然语言转图表配置的渲染引擎
 
-> AI 数据可视化大屏的**前后端一体化**项目：Vue 3 大屏前端 + Node.js 自建后端，图表数据不再写死 Mock，而是由 SQLite **明细表 + SQL 聚合** 现算出来。
+> 一句话 → 配置 JSON → schema 校验 → 降级兜底 → 错误分类 → ECharts 渲染。
+> 这个项目只解决一个问题：**大模型的输出不可靠，但页面不能不可靠**。
+> 「智慧大屏」只是它的验证台 —— 大屏六张图、地图、图库和 AI 出图共用同一套渲染层。
 
 <p>
   <img alt="Vue" src="https://img.shields.io/badge/Vue-3.5-42b883">
@@ -10,7 +12,13 @@
   <img alt="Node" src="https://img.shields.io/badge/Node-%E2%89%A522-339933">
   <img alt="Express" src="https://img.shields.io/badge/Express-5.x-000000">
   <img alt="SQLite" src="https://img.shields.io/badge/SQLite-node%3Asqlite-003b57">
+  <img alt="LLM" src="https://img.shields.io/badge/LLM-deepseek--chat-4d6bfe">
+  <a href="https://ybm666666.github.io/smart-city-fullstack/#/ai"><img alt="Live Demo" src="https://img.shields.io/badge/Live%20Demo-在线试-2ea44f"></a>
 </p>
+
+**线上 Demo**：<https://ybm666666.github.io/smart-city-fullstack/#/ai> —— AI 出图走**真模型**（DeepSeek，
+经 `https://nl2chart-api.onrender.com` 代理，Key 只在服务端）。免费实例 15 分钟无流量会休眠，
+休眠后第一次出图要等 ~50 秒；冷启期间前端探测到 `available:false` 会自动退回本地 Mock，**页面不会白屏或卡死**。
 
 ---
 
@@ -18,30 +26,38 @@
 
 > 截图由 `npm run screenshots` 在**真实 Chromium** 里跑生产构建截取（脚本见 `scripts/screenshots.mjs`，Playwright E2E 用的同一个浏览器）。
 
-| 数据大屏（`/#/`） | AI 自然语言出图（`/#/ai`） |
+| AI 自然语言出图（`/#/ai`，核心页） | 数据大屏（`/#/`，验证台） |
 | --- | --- |
-| ![数据大屏](./docs/screenshots/dashboard.png) | ![AI 出图](./docs/screenshots/ai-chart.png) |
-| 六张图 + 四个指标卡，值是后端明细表 SQL 聚合现算的 | 一句话 → 配置 JSON → 校验 → 渲染；右侧可直接改标题 / 换类型 / 增删数据 |
+| ![AI 出图](./docs/screenshots/ai-chart.png) | ![数据大屏](./docs/screenshots/dashboard.png) |
+| 一句话 → 配置 JSON → 校验 → 渲染；右侧可直接改标题 / 换类型 / 增删数据 | 六张图 + 四个指标卡，值是后端明细表 SQL 聚合现算的 |
 
 | 图表图库（`/#/gallery`） | 地图联动（`/#/map`） |
 | --- | --- |
 | ![图表图库](./docs/screenshots/gallery.png) | ![地图联动](./docs/screenshots/map.png) |
 
-**关于线上 Demo 的诚实说明**：GitHub Pages 是纯静态托管，没有 Node 进程，`web/.env.production` 里
-`VITE_USE_MOCK=true` / `VITE_USE_MOCK_LLM=true` 因此被强制打开 —— 线上那个链接里，大屏数据是**内置 Mock**，
-AI 出图是**本地关键词规则**，不是真模型。
-要让出图是真的，得自己起一个后端并把 `VITE_API_BASE_URL` 指过去，步骤见 [部署说明](#部署说明)。
-这是目前**唯一没做完**的一步（要有公网机器才能跑通）。
+**关于线上数据的诚实说明**：大屏、地图、图库三页的数据仍是**构建期内置 Mock**（`web/.env.livedemo`）——
+静态 Pages 没有 Node 进程，把大屏数据放在本地，能保证面试官第一次点开时秒开，不会因为后端冷启而白屏。
+**只有「AI 出图」这一条链路指向公网后端**；后端不可用（休眠 / 没配 Key）时，前端自动回落到本地关键词规则出图。
+这条降级路径本身也被 E2E 和单测覆盖，不是「但愿它别挂」。
+
+**换一种说法看同一个仓库**：如果只看「智慧大屏」，它和简历上那堆模板长得一样；
+如果看「不可靠的模型输出 → 可校验、可降级、可重试的确定性渲染」，它对应的是前端这几年真正稀缺的活。
 
 ---
 
 ## 这个项目是什么
 
-一个完整的全栈数据可视化系统，包含**大屏展示 + 接口服务 + 数据持久化 + 鉴权**四层。
+一个 **NL2Chart 引擎 + 一个验证它的数据大屏 + 一个支撑它的 Node 后端**。
 
-前端源自个人大屏作品（ECharts 配置驱动 + 组件化 + 分包优化），后端是后来补上的 Node.js 服务，把原本写死在前端的 Mock 数据换成真实接口 + SQLite 存储。
+- **NL2Chart 引擎（前端）**：`extractJson` 从脏文本抠 JSON → `validateChartConfig` 按图表类型深度校验
+  → 不通过就 `fallbackChartConfig` 降级 → 出错按 `errorCode` 分成「可重试 / 不可重试」。
+  模型吐什么都不会把页面打崩（详见 [AI 出图：不确定输入 → 确定性渲染](#7-ai-出图不确定输入--确定性渲染)）。
+- **验证台（大屏）**：六张图 + 地图 + 图库，全部由同一套 ECharts 配置渲染层驱动 —— 换一份配置就是另一种图，
+  这也是 NL2Chart 的产物能直接落到页面上的原因。
+- **后端（Express + SQLite）**：存的是 `gdp_record`、`traffic_record` 这类**明细行**，`/api/dashboard/overview`
+  每次用 `GROUP BY / SUM / AVG` 现算；同时承担 `/api/chat` 的大模型代理，Key 只在服务端。
 
-**核心闭环**：
+**核心闭环（数据侧）**：
 
 ```
 写一条业务明细（GDP 记录 / 交通记录） → SQL 聚合 → 前端六张图自动变化
@@ -263,9 +279,9 @@ npm run dev:web      # 只起前端
 | 场景 | 数据来源 |
 |---|---|
 | 本地联调（有后端） | 接口 |
-| GitHub Pages 线上（无后端） | `public/geojson` 静态文件 + 内置 Mock 数组 |
+| GitHub Pages 线上（`build:live`） | 大屏/地图/图库：`public/geojson` 静态文件 + 内置 Mock 数组；AI 出图：公网后端，探测到 `available:false` 时回落本地规则 |
 
-线上永远不会白屏 —— 这是刻意的工程取舍，不是巧合。
+线上永远不会白屏 —— 这是刻意的工程取舍，不是巧合：**能让用户看到的东西（数据）放本地，能让体验变好的东西（模型）放远端，远端挂了自动降级。**
 
 ### 3. 大文件治理
 

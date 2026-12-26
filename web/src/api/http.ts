@@ -26,6 +26,19 @@ export class ApiError extends Error {
   }
 }
 
+/** 后端统一响应包：{ code, msg, data }（少数接口如 GeoJSON 直接返回裸数据） */
+interface ApiEnvelope {
+  code: number
+  msg?: string
+  message?: string
+  errorCode?: string
+  data?: unknown
+}
+
+function isEnvelope(v: unknown): v is ApiEnvelope {
+  return !!v && typeof v === 'object' && 'code' in v
+}
+
 // 统一的 axios 实例（对应简历：封装 Axios 拦截器统一处理鉴权/异常）
 const service: AxiosInstance = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
@@ -48,12 +61,15 @@ function notify(config: unknown, message: string) {
   if (!silent) showToast(message, 'error')
 }
 
-// 响应拦截器：统一解包数据 + 统一异常提示
+// 响应拦截器：统一判业务失败 + 统一异常提示。
+//
+// 注意它「不」负责拆包：axios 的 onFulfilled 必须返回 AxiosResponse，硬塞解包后的数据
+// 只能写 `(response): any` 这种逃生舱类型。所以这里只判断成功/失败，拆包交给下面带泛型的 unwrap()。
 service.interceptors.response.use(
-  (response: AxiosResponse): any => {
-    const res = response.data
-    if (res && typeof res === 'object' && 'code' in res) {
-      if (res.code === 0 || res.code === 200) return res.data
+  (response: AxiosResponse) => {
+    const res: unknown = response.data
+    if (isEnvelope(res)) {
+      if (res.code === 0 || res.code === 200) return response
       if (res.code === 401) localStorage.removeItem('token')
       // 后端统一用 msg 字段；兼容个别外部接口用 message
       const message = res.msg || res.message || '请求失败'
@@ -65,7 +81,7 @@ service.interceptors.response.use(
         })
       )
     }
-    return res
+    return response
   },
   (error) => {
     const status = error?.response?.status
@@ -87,11 +103,17 @@ service.interceptors.response.use(
   }
 )
 
+/** 把 { code, msg, data } 拆成 data；非包装响应（如 GeoJSON 的 FeatureCollection）原样返回 */
+function unwrap<T>(response: AxiosResponse): T {
+  const body: unknown = response.data
+  return (isEnvelope(body) ? body.data : body) as T
+}
+
 export default service
 
 export function get<T>(url: string, params?: object, config?: { silent?: boolean }): Promise<T> {
-  return service.get(url, { params, ...config }) as unknown as Promise<T>
+  return service.get(url, { params, ...config }).then((res) => unwrap<T>(res))
 }
 export function post<T>(url: string, data?: object, config?: { silent?: boolean }): Promise<T> {
-  return service.post(url, data, config) as unknown as Promise<T>
+  return service.post(url, data, config).then((res) => unwrap<T>(res))
 }

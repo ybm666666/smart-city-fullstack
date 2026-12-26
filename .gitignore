@@ -36,3 +36,9 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Playwright 报告 / 失败产物
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/

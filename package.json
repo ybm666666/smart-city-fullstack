@@ -15,12 +15,16 @@
     "build": "npm --workspace web run build",
     "typecheck": "npm --workspace web exec vue-tsc -- --noEmit",
     "test": "npm --workspace web run test && npm --workspace server run test",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
+    "screenshots": "node scripts/screenshots.mjs",
     "lint": "npm --workspace web run lint",
     "test:server": "npm --workspace server run test",
     "test:web": "npm --workspace web run test",
     "docs:export": "npm --workspace server run docs:export"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "concurrently": "^9.1.2"
   },
   "overrides": {

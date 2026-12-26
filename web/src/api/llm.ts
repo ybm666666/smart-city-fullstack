@@ -21,8 +21,19 @@ const serverLlmReady = ref(false)
 
 let statusPromise: Promise<void> | null = null
 
-/** 探测服务端大模型状态（结果缓存，只请求一次；失败按「未配置」处理，自动回落 Mock） */
+/** 显式开启 Mock（如线上静态部署的 .env.production）时不需要探测服务端 */
+function mockLlmForced(): boolean {
+  return import.meta.env.VITE_USE_MOCK_LLM === 'true'
+}
+
+/**
+ * 探测服务端大模型状态（结果缓存，只请求一次；失败按「未配置」处理，自动回落 Mock）
+ *
+ * 显式 Mock 时直接返回：这时根本没有后端可问，探测只会让每个进入页面的用户
+ * 在控制台看到一条 ECONNREFUSED（E2E 日志里那串噪声就是它），探测结果也用不上。
+ */
 export function refreshLlmStatus(): Promise<void> {
+  if (mockLlmForced()) return Promise.resolve()
   if (!statusPromise) {
     statusPromise = get<{ available: boolean }>('/chat/status', undefined, { silent: true })
       .then((res) => {
@@ -37,7 +48,7 @@ export function refreshLlmStatus(): Promise<void> {
 
 /** 是否走 Mock 出图：显式开启 VITE_USE_MOCK_LLM，或服务端没配 Key */
 export function useMockLlm(): boolean {
-  return import.meta.env.VITE_USE_MOCK_LLM === 'true' || !serverLlmReady.value
+  return mockLlmForced() || !serverLlmReady.value
 }
 
 /** /api/chat 的返回（后端已把上游报文收敛成这两个字段） */

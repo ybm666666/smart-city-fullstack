@@ -1,4 +1,25 @@
 import { onBeforeUnmount, onMounted, shallowRef, watch, type Ref } from 'vue'
+import type { ComposeOption } from 'echarts/core'
+import type {
+  LineSeriesOption,
+  BarSeriesOption,
+  PieSeriesOption,
+  ScatterSeriesOption,
+  GaugeSeriesOption,
+  RadarSeriesOption,
+  FunnelSeriesOption,
+  MapSeriesOption
+} from 'echarts/charts'
+import type {
+  GridComponentOption,
+  TooltipComponentOption,
+  LegendComponentOption,
+  TitleComponentOption,
+  DatasetComponentOption,
+  RadarComponentOption,
+  GeoComponentOption,
+  VisualMapComponentOption
+} from 'echarts/components'
 import * as echarts from 'echarts/core'
 import {
   LineChart,
@@ -47,8 +68,35 @@ echarts.use([
   CanvasRenderer
 ])
 
-// 宽松的 option 类型：避免 ECharts 深层联合类型导致的编译报错
-export type ChartOption = Record<string, any>
+/**
+ * 严格 option 类型：用 ComposeOption 把「按需引入」的系列 / 组件类型组合成 ECharts option。
+ *
+ * 之前这里是 `Record<string, any>` —— 写着 TS 严格模式，却在图表入口留了一个 any 逃生舱，
+ * 任何拼错的字段（如 `serise` / `legend: { botom: 0 }`）都不会被编译器发现。
+ * ComposeOption 只认上面 use([...]) 真正注册过的模块，写错字段名 / 用未注册的图表类型都会在
+ * vue-tsc 阶段报错，和运行时的按需引入保持一致。
+ */
+export type ChartSeriesOption =
+  | LineSeriesOption
+  | BarSeriesOption
+  | PieSeriesOption
+  | ScatterSeriesOption
+  | GaugeSeriesOption
+  | RadarSeriesOption
+  | FunnelSeriesOption
+  | MapSeriesOption
+
+export type ChartOption = ComposeOption<
+  | ChartSeriesOption
+  | GridComponentOption
+  | TooltipComponentOption
+  | LegendComponentOption
+  | TitleComponentOption
+  | DatasetComponentOption
+  | RadarComponentOption
+  | GeoComponentOption
+  | VisualMapComponentOption
+>
 
 type EChartsInstance = ReturnType<typeof echarts.init>
 

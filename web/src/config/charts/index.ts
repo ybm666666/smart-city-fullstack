@@ -1,4 +1,4 @@
-import type { ChartOption } from '@/hooks/useEcharts'
+import type { ChartOption, ChartSeriesOption } from '@/hooks/useEcharts'
 
 // 主题色
 export const theme = {
@@ -74,7 +74,7 @@ function gridTop(hasTitle: boolean) {
 }
 
 // line / bar / scatter 归一化系列：兼容单系列与多系列
-function normalizeSeries(type: string, d: ChartData): ChartOption[] {
+function normalizeSeries(type: 'line' | 'bar', d: ChartData): ChartSeriesOption[] {
   const s = d.series
   if (!Array.isArray(s) || s.length === 0) return [{ type, data: [] }]
   const isMulti = Array.isArray(s[0])
